@@ -8,9 +8,9 @@ import {
   getAppFromFirestore, incrementAppViews, toggleVote, getUserVote,
   submitEditRequest, getEditRequestsForApp, getUserEditRequests,
   uploadLogoToStorage, uploadScreenshotToStorage
-} from './firebase-config.js?v=1794997639';
+} from './firebase-config.js?v=1795721619';
 
-import { startUpdateChecks, syncCurrentVersion } from './version-check.js?v=1794997639';
+import { startUpdateChecks, syncCurrentVersion } from './version-check.js?v=1795721619';
 
 import {
   createOrUpdateUserRecord, getUserRecord, updateUserProfile, updateUserRole,
@@ -39,7 +39,7 @@ import {
   setAppModerationStatus, restoreExpiredSuspensions,
   submitRoleApplication, getUserRoleApplications, getAllRoleApplications,
   approveRoleApplication, rejectRoleApplication
-} from './firebase-db.js?v=1794997639';
+} from './firebase-db.js?v=1795721619';
 
 // ── State ────────────────────────────────────────────────────────────────────
 let currentUser = null;
@@ -620,7 +620,7 @@ const ICONS = {
   like: tablerIcon("thumb-up"),
   logout: tablerIcon("logout"),
   protect: tablerIcon("shield-check"),
-  roles: "assets/Icons8/util/white-theme/icons8-roles-100.png",
+  roles: tablerIcon("shield-check"),
   ranking: tablerIcon("trophy"),
   search: tablerIcon("search"),
   settings: tablerIcon("settings"),
@@ -629,6 +629,11 @@ const ICONS = {
   time: tablerIcon("clock"),
   upload: tablerIcon("upload"),
   verified: tablerIcon("rosette-discount-check"),
+  star: tablerIcon("star"),
+  bookmark: tablerIcon("bookmark"),
+  flag: tablerIcon("flag"),
+  code: tablerIcon("code"),
+  plus: tablerIcon("plus"),
   reddit: "assets/Icons8/social%20media%20icons/icons8-reddit-100.png",
   whatsapp: "assets/Icons8/social%20media%20icons/icons8-whatsapp-logo.svg",
   x: "assets/Icons8/social%20media%20icons/icons8-x-100.svg",
@@ -1213,7 +1218,7 @@ function buildCard(app, rankMap) {
   const rank = rankMap ? rankMap.get(app.id) : getAppRank(app.id);
   const plates = (app.platforms || []).map(p => `<span class="platform-tag">${platformIcon(p)} ${esc(p)}</span>`).join("");
   const logoHtml = app.logo
-    ? `<img class="app-logo" src="${escUrl(app.logo)}" alt="${esc(app.name)} logo" loading="lazy" width="64" height="64" data-app-id="${esc(app.id)}" data-fallback-char="${esc(app.name.charAt(0))}">`
+    ? `<img class="app-logo" src="${escUrl(app.logo)}" alt="${esc(app.name)} logo" loading="lazy" width="44" height="44" data-app-id="${esc(app.id)}" data-fallback-char="${esc(app.name.charAt(0))}">`
     : `<div class="app-logo-fallback">${esc(app.name.charAt(0))}</div>`;
   const tags = (app.tags || []).slice(0, 3);
   const tagsHtml = tags.length ? `<div class="card-tags">${tags.map(t => `<span class="card-tag">${esc(t)}</span>`).join("")}</div>` : "";
@@ -1236,23 +1241,23 @@ function buildCard(app, rankMap) {
         <span class="stat-item" title="Views">${iconImg("time")} ${app.views || 0}</span>
         <span class="stat-item like-stat" title="Score">${iconImg("like")} ${(app.likes || 0) - (app.dislikes || 0)}</span>
         ${isWebOnly(app.platforms) ? `<span class="stat-item" title="Opens">${iconImg("globe")} ${app.opens || 0}</span>` : `<span class="stat-item" title="Downloads">${iconImg("download")} ${app.downloads || 0}</span>`}
-        ${app.avgRating ? `<span class="stat-item card-rating" title="${app.avgRating} stars (${app.reviewCount || 0} reviews)">★ ${app.avgRating}</span>` : ""}
+        ${app.avgRating ? `<span class="stat-item card-rating" title="${app.avgRating} stars (${app.reviewCount || 0} reviews)">${iconImg("star")} ${app.avgRating}</span>` : ""}
         <span class="stat-item">${addedByBadge(app.addedBy)}</span>
       </div>
       <div class="platforms-row">${plates}${isWebOnly(app.platforms) ? '<span class="web-only-label">Runs in browser</span>' : ''}</div>
       <div class="card-footer">
-        <button class="card-bookmark-btn" data-app-id="${esc(app.id)}" title="Save app">☆</button>
+        <button class="card-bookmark-btn" data-app-id="${esc(app.id)}" title="Save app" aria-label="Save app">${iconImg("bookmark")}</button>
         <button class="report-btn" data-app-id="${esc(app.id)}" data-app-name="${esc(app.name)}"
-          title="Report this app" aria-label="Report ${esc(app.name)}">⚑</button>
+          title="Report this app" aria-label="Report ${esc(app.name)}">${iconImg("flag")}</button>
       </div>
       <div class="card-actions">
         ${isWebOnly(app.platforms)
-          ? `<a href="${esc(getAppPrimaryUrl(app))}" class="btn btn-primary btn-open-app open-track-link" target="_blank" rel="noopener" data-app-id="${esc(app.id)}" data-app-name="${esc(app.name)}">${iconImg("globe")} Open App</a>`
+          ? `<a href="${esc(getAppPrimaryUrl(app))}" class="btn btn-primary btn-open-app open-track-link" target="_blank" rel="noopener" data-app-id="${esc(app.id)}" data-app-name="${esc(app.name)}">${iconImg("globe")} Open app</a>`
           : `<a href="${esc(app.download)}" class="btn btn-primary" target="_blank" rel="noopener" data-app-id="${esc(app.id)}" data-app-name="${esc(app.name)}">${iconImg("download")} Download</a>`}
         ${hasWebPlatform(app.platforms) && !isWebOnly(app.platforms) && app.website
-          ? `<a href="${esc(app.website)}" class="btn btn-secondary btn-open-web" target="_blank" rel="noopener">${iconImg("globe")} Open Web App</a>`
+          ? `<a href="${esc(app.website)}" class="btn btn-secondary btn-open-web" target="_blank" rel="noopener">${iconImg("globe")} Web app</a>`
           : ''}
-        <a href="${esc(app.source)}" class="btn btn-secondary" target="_blank" rel="noopener" data-app-id="${esc(app.id)}" data-app-name="${esc(app.name)}">&lt;/&gt; Source</a>
+        <a href="${esc(app.source)}" class="btn btn-secondary" target="_blank" rel="noopener" data-app-id="${esc(app.id)}" data-app-name="${esc(app.name)}">${iconImg("code")} Source</a>
       </div>
     </article>`;
 }
@@ -1722,7 +1727,7 @@ async function showAppDetail(appId) {
         </div>
         <div class="detail-header-actions">
           <button class="bookmark-btn ${bookmarked ? 'bookmarked' : ''}" id="bookmark-btn" data-app-id="${esc(appId)}" title="${bookmarked ? 'Remove bookmark' : 'Save app'}">
-            ${bookmarked ? '★' : '☆'}
+            ${bookmarked ? iconImg('star') : iconImg('bookmark')}
           </button>
           <div class="share-dropdown-wrap">
             <button class="share-btn" id="share-btn" title="Share">${iconImg("link")} Share</button>
@@ -1967,7 +1972,7 @@ async function showAppDetail(appId) {
     try {
       const saved = await toggleBookmark(currentUser.uid, appId);
       btn.classList.toggle("bookmarked", saved);
-      btn.textContent = saved ? "★" : "☆";
+      btn.innerHTML = saved ? iconImg("star") : iconImg("bookmark");
       btn.title = saved ? "Remove bookmark" : "Save app";
       showToast(saved ? "App saved to your library!" : "Removed from library");
     } catch (err) { showToast("Failed to save"); }
@@ -9143,7 +9148,7 @@ async function init() {
       const appId = bkBtn.dataset.appId;
       try {
         const nowBookmarked = await toggleBookmark(currentUser.uid, appId);
-        bkBtn.textContent = nowBookmarked ? "★" : "☆";
+        bkBtn.innerHTML = nowBookmarked ? iconImg("star") : iconImg("bookmark");
         bkBtn.classList.toggle("bookmarked", nowBookmarked);
       } catch (err) { showToast("Bookmark failed."); }
       return;

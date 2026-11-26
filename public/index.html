@@ -109,9 +109,9 @@
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preload" as="font" type="font/woff2" href="/assets/fonts/rP2Hp2ywxg089UriCZOIHQ.woff2" crossorigin>
   <link rel="preload" as="font" type="font/woff2" href="/assets/fonts/8vIH7w4qzmVxm2BL9A.woff2" crossorigin>
-  <link rel="modulepreload" href="script.js?v=1794997639">
+  <link rel="modulepreload" href="script.js?v=1795721619">
 
-  <link rel="stylesheet" href="styles.css?v=1794997639">
+  <link rel="stylesheet" href="styles.css?v=1795721619">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="alternate icon" type="image/x-icon" href="/favicon.ico">
@@ -130,7 +130,7 @@
         <span class="count-badge" id="total-count">— apps</span>
         <a href="/rankings" class="nav-link" id="ranking-nav-link" title="Rankings"><img class="ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/trophy.svg" alt="" aria-hidden="true"> Rankings</a>
         <a href="/trending" class="nav-link" id="trending-nav-link" title="Trending"><img class="ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/clock.svg" alt="" aria-hidden="true"> Trending</a>
-        <a href="/roles" class="nav-link" id="roles-nav-link" title="Roles"><img class="ui-icon" src="assets/Icons8/util/white-theme/icons8-roles-100.png" alt="" aria-hidden="true"> Roles</a>
+        <a href="/roles" class="nav-link" id="roles-nav-link" title="Roles"><img class="ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/shield-check.svg" alt="" aria-hidden="true"> Roles</a>
         <a href="/profile" class="nav-link initially-hidden" id="profile-nav-link" title="Profile"><img class="ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/user.svg" alt="" aria-hidden="true"> Profile</a>
         <a href="/admin" class="nav-link nav-link-admin initially-hidden" id="admin-nav-link" title="Admin"><img class="ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/settings.svg" alt="" aria-hidden="true"> Admin</a>
 
@@ -148,7 +148,7 @@
           </div>
         </div>
 
-        <button class="btn-submit-app" id="submit-app-btn" aria-label="Submit a new app (Alt+S)" title="Submit app (Alt+S)">+ Submit App</button>
+        <button class="btn-submit-app" id="submit-app-btn" aria-label="Submit a new app (Alt+S)" title="Submit app (Alt+S)"><img class="ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/plus.svg" alt="" aria-hidden="true"> Submit app</button>
         <button class="theme-toggle" id="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
           <span id="theme-icon"><img class="ui-icon theme-mode-icon" src="assets/tabler-icons-3.44.0/icons/outline/sun.svg" alt="" aria-hidden="true"></span>
         </button>
@@ -160,13 +160,14 @@
   <main id="home-view">
     <section class="controls-section" aria-label="Search and filter">
       <div class="hero-text">
-        <h1>The <em>open-source</em> app library</h1>
-        <p>Discover free alternatives. Rate what you use. Own your software stack.</p>
+        <div class="hero-catalog-stamp">FOSS Archive · Public Registry</div>
+        <h1>The open-source app library</h1>
+        <p>Discover verified free alternatives, inspect transparent metadata, and own your software stack.</p>
       </div>
       <div class="controls-row">
         <div class="search-wrap">
           <img class="search-icon ui-icon" src="assets/tabler-icons-3.44.0/icons/outline/search.svg" alt="" aria-hidden="true">
-          <input type="search" id="search-input" placeholder="Search apps, categories, alternatives…" autocomplete="off" spellcheck="false" aria-label="Search apps (Alt+F)" title="Search apps (Alt+F)">
+          <input type="search" id="search-input" placeholder="Search open-source apps, categories, alternatives" autocomplete="off" spellcheck="false" aria-label="Search apps (Alt+F)" title="Search apps (Alt+F)">
         </div>
         <div class="filters" id="filters-container" role="group" aria-label="Category filters"></div>
       </div>
@@ -956,6 +957,6 @@
     </div>
   </div>
 
-  <script type="module" src="script.js?v=1794997639"></script>
+  <script type="module" src="script.js?v=1795721619"></script>
 </body>
 </html>
