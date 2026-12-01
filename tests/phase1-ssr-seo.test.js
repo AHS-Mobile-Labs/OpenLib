@@ -123,11 +123,12 @@ test("Phase 1 Node.js SSR renders full SEO HTML, JSON-LD, badges, sitemap, and r
     const appRes = await fetch(`${srv.baseUrl}/app/gimp`);
     assert.equal(appRes.status, 200);
     const appHtml = await appRes.text();
-    assert.match(appHtml, /<h1>GIMP<\/h1>/);
+    assert.match(appHtml, /<h1[^>]*>GIMP<\/h1>/);
     assert.match(appHtml, /flatpak install flathub org\.gimp\.GIMP/);
     assert.match(appHtml, /"SoftwareApplication"/);
     assert.match(appHtml, /<link rel="canonical" id="canonical-url" href="https:\/\/www\.openlib\.online\/app\/gimp">/);
-    assert.match(appHtml, /<main id="home-view" class="initially-hidden" style="display:none">/);
+    assert.match(appHtml, /id="detail-view"/);
+    assert.doesNotMatch(appHtml, /id="app-grid"/);
 
     // 3. Unknown app returns 404 with noindex (no soft-404)
     const missingAppRes = await fetch(`${srv.baseUrl}/app/does-not-exist-xyz`);

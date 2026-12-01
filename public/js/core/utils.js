@@ -91,3 +91,106 @@ export function closeDialog() {
   const dialog = document.getElementById("ol-modal-dialog");
   if (dialog?.open) dialog.close();
 }
+
+export function iconImg(file, cls = "ui-icon", size = 16) {
+  return `<img class="${escAttr(cls)}" src="/assets/tabler-icons-3.44.0/icons/outline/${escAttr(file)}.svg" alt="" width="${size}" height="${size}" aria-hidden="true">`;
+}
+
+export async function copyToClipboard(text) {
+  const value = String(text ?? "");
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      return document.execCommand("copy");
+    } catch (_) {
+      return false;
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+}
+
+export function formatShortDate(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+export function openPromptDialog(title, label, { placeholder = "", initialValue = "", confirmLabel = "Confirm" } = {}) {
+  return new Promise((resolve) => {
+    const body = openDialog(title, `
+      <form id="ol-prompt-form" style="display:flex;flex-direction:column;gap:14px">
+        <div class="field-group">
+          <label class="field-label" for="ol-prompt-input">${escHtml(label)}</label>
+          <input type="text" id="ol-prompt-input" class="field-input" value="${escAttr(initialValue)}" placeholder="${escAttr(placeholder)}" required maxlength="500">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <button type="button" class="btn btn-secondary" id="ol-prompt-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">${escHtml(confirmLabel)}</button>
+        </div>
+      </form>
+    `);
+    if (!body) { resolve(null); return; }
+    const dialog = document.getElementById("ol-modal-dialog");
+    const input = body.querySelector("#ol-prompt-input");
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    body.querySelector("#ol-prompt-cancel")?.addEventListener("click", () => {
+      closeDialog();
+      finish(null);
+    });
+    body.querySelector("#ol-prompt-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = input.value.trim();
+      if (!val) return;
+      closeDialog();
+      finish(val);
+    });
+    dialog?.addEventListener("close", () => finish(null), { once: true });
+    input?.focus();
+  });
+}
+
+export function openConfirmDialog(title, message, { confirmLabel = "Confirm", danger = false } = {}) {
+  return new Promise((resolve) => {
+    const body = openDialog(title, `
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <p class="muted-note">${escHtml(message)}</p>
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <button type="button" class="btn btn-secondary" id="ol-confirm-cancel">Cancel</button>
+          <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" id="ol-confirm-ok">${escHtml(confirmLabel)}</button>
+        </div>
+      </div>
+    `);
+    if (!body) { resolve(false); return; }
+    const dialog = document.getElementById("ol-modal-dialog");
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    body.querySelector("#ol-confirm-cancel")?.addEventListener("click", () => {
+      closeDialog();
+      finish(false);
+    });
+    body.querySelector("#ol-confirm-ok")?.addEventListener("click", () => {
+      closeDialog();
+      finish(true);
+    });
+    dialog?.addEventListener("close", () => finish(false), { once: true });
+  });
+}
