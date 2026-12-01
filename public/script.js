@@ -1,7 +1,7 @@
 // ── Firebase Imports ─────────────────────────────────────────────────────────
 import {
   signInWithGoogle, signInWithGitHub, signOutUser, getCurrentUser, onUserAuthStateChanged, completeRedirectSignIn,
-  clearPendingLinkData, linkProviderToCurrentUser, getLinkedProviders,
+  clearPendingLinkData, linkProviderToCurrentUser, getLinkedProviders, isGitHubAuthEnabled,
   submitReportToFirestore,
   getAllAppsFromFirestore,
   getCachedAppsFromBrowser, revalidateAppsCache,
@@ -13,7 +13,7 @@ import {
 import { startUpdateChecks, syncCurrentVersion } from './version-check.js?v=1795721619';
 
 import {
-  createOrUpdateUserRecord, getUserRecord, updateUserProfile, updateUserRole,
+  createOrUpdateUserRecord, getUserRecord, verifyAdminAccessServerSide, updateUserProfile, updateUserRole,
   setAccountVerified, setTeamAccount, getAllUsers,
   createOrganization, getOrganization, addOrgMember,
   removeOrgMember, transferOwnership, transferToCorporation, getUserOrganizations, getAllOrganizations,
@@ -588,8 +588,18 @@ function calcRankScore(app) {
   return (likes * 2) - (dislikes) + (views * 0.05);
 }
 
+let _cachedRankedApps = null;
+let _cachedRankedSource = null;
+let _cachedRankedLen = -1;
+
 function getRankedApps() {
-  return [...apps].sort((a, b) => calcRankScore(b) - calcRankScore(a));
+  if (_cachedRankedApps && _cachedRankedSource === apps && _cachedRankedLen === apps.length) {
+    return _cachedRankedApps;
+  }
+  _cachedRankedSource = apps;
+  _cachedRankedLen = apps.length;
+  _cachedRankedApps = [...apps].sort((a, b) => calcRankScore(b) - calcRankScore(a));
+  return _cachedRankedApps;
 }
 
 function getAppRank(appId) {
@@ -1213,12 +1223,15 @@ function renderComparisonHtml(app) {
   return "";
 }
 
-function buildCard(app, rankMap) {
+function buildCard(app, rankMap, cardIndex = 0) {
   // [OPT-13 FIX] Use precomputed rank map instead of O(n log n) per card
   const rank = rankMap ? rankMap.get(app.id) : getAppRank(app.id);
   const plates = (app.platforms || []).map(p => `<span class="platform-tag">${platformIcon(p)} ${esc(p)}</span>`).join("");
+  const imgPriorityAttrs = cardIndex < 4
+    ? `loading="eager" fetchpriority="high" decoding="async"`
+    : `loading="lazy" decoding="async"`;
   const logoHtml = app.logo
-    ? `<img class="app-logo" src="${escUrl(app.logo)}" alt="${esc(app.name)} logo" loading="lazy" width="44" height="44" data-app-id="${esc(app.id)}" data-fallback-char="${esc(app.name.charAt(0))}">`
+    ? `<img class="app-logo" src="${escUrl(app.logo)}" alt="${esc(app.name)} logo" ${imgPriorityAttrs} width="44" height="44" data-app-id="${esc(app.id)}" data-fallback-char="${esc(app.name.charAt(0))}">`
     : `<div class="app-logo-fallback">${esc(app.name.charAt(0))}</div>`;
   const tags = (app.tags || []).slice(0, 3);
   const tagsHtml = tags.length ? `<div class="card-tags">${tags.map(t => `<span class="card-tag">${esc(t)}</span>`).join("")}</div>` : "";
@@ -1293,7 +1306,7 @@ function renderGrid(list) {
     recordPerfSample("renderGrid", started, { visible: 0, total: 0 });
     return;
   }
-  grid.innerHTML = list.slice(0, currentGridRendered).map(app => buildCard(app, currentGridRankMap)).join("");
+  grid.innerHTML = list.slice(0, currentGridRendered).map((app, i) => buildCard(app, currentGridRankMap, i)).join("");
   document.getElementById("total-count").textContent = `${apps.length} apps`;
   bindGridAssetHandlers(grid);
   renderGridLoadMore();
@@ -1325,12 +1338,26 @@ function loadMoreGridItems() {
   const nextCount = Math.min(currentGridRendered + GRID_BATCH_SIZE, currentGridList.length);
   const nextHtml = currentGridList
     .slice(currentGridRendered, nextCount)
-    .map(app => buildCard(app, currentGridRankMap))
+    .map((app, i) => buildCard(app, currentGridRankMap, currentGridRendered + i))
     .join("");
   grid.insertAdjacentHTML("beforeend", nextHtml);
   currentGridRendered = nextCount;
   bindGridAssetHandlers(grid);
   renderGridLoadMore();
+}
+
+function getAppSearchBlob(app) {
+  if (typeof app._searchBlob === "string") return app._searchBlob;
+  const blob = [
+    app.name || "",
+    app.description || "",
+    app.category || "",
+    appSubcategory(app) || "",
+    app.alternative || "",
+    ...(Array.isArray(app.platforms) ? app.platforms : [])
+  ].join("\0").toLowerCase();
+  app._searchBlob = blob;
+  return blob;
 }
 
 function getFiltered() {
@@ -1343,13 +1370,7 @@ function getFiltered() {
     if (modStatus !== "active" && !isAdmin) return false;
     const cat = activeCategory === "All" || app.category === activeCategory;
     const subcat = activeSubcategory === "All" || appSubcategory(app) === activeSubcategory;
-    const srch = !q
-      || app.name.toLowerCase().includes(q)
-      || app.description.toLowerCase().includes(q)
-      || app.category.toLowerCase().includes(q)
-      || appSubcategory(app).toLowerCase().includes(q)
-      || (app.alternative || "").toLowerCase().includes(q)
-      || (app.platforms || []).some(p => p.toLowerCase().includes(q));
+    const srch = !q || getAppSearchBlob(app).includes(q);
     return cat && subcat && srch;
   });
 }
@@ -1401,18 +1422,21 @@ function buildFilters() {
   };
 
   renderControls();
-  wrap.addEventListener("click", e => {
-    const btn = e.target.closest(".filter-btn[data-filter-type]");
-    if (!btn) return;
-    const activeCategory = document.querySelector(".category-filter-btn.active")?.dataset.category || "All";
-    const activeSubcategory = document.querySelector(".subcategory-filter-btn.active")?.dataset.subcategory || "All";
-    if (btn.dataset.filterType === "category") {
-      renderControls(btn.dataset.category || "All", "All");
-    } else {
-      renderControls(activeCategory, btn.dataset.subcategory || activeSubcategory);
-    }
-    renderGrid(getFiltered());
-  });
+  if (!wrap.dataset.filterBound) {
+    wrap.dataset.filterBound = "1";
+    wrap.addEventListener("click", e => {
+      const btn = e.target.closest(".filter-btn[data-filter-type]");
+      if (!btn) return;
+      const activeCategory = document.querySelector(".category-filter-btn.active")?.dataset.category || "All";
+      const activeSubcategory = document.querySelector(".subcategory-filter-btn.active")?.dataset.subcategory || "All";
+      if (btn.dataset.filterType === "category") {
+        renderControls(btn.dataset.category || "All", "All");
+      } else {
+        renderControls(activeCategory, btn.dataset.subcategory || activeSubcategory);
+      }
+      renderGrid(getFiltered());
+    });
+  }
 }
 
 // ── App Detail Page ──────────────────────────────────────────────────────────
@@ -3255,16 +3279,19 @@ async function showProfile(uid) {
           <div class="profile-list">
             ${AUTH_PROVIDER_IDS.map(providerId => {
               const linked = linkedAuthProviderSet.has(providerId);
+              const disabledProvider = providerId === "github.com" && !isGitHubAuthEnabled();
               return `
                 <div class="profile-list-item profile-auth-method">
                   <span class="org-icon">${iconImg(providerId === "github.com" ? "link" : "account", "ui-icon title-icon")}</span>
                   <div class="profile-list-info">
                     <span class="profile-list-name">${esc(authProviderName(providerId))}</span>
-                    <span class="profile-list-meta">${linked ? "Connected" : "Not connected yet"}</span>
+                    <span class="profile-list-meta">${linked ? "Connected" : disabledProvider ? "Temporarily disabled" : "Not connected yet"}</span>
                   </div>
                   ${linked
                     ? `<span class="profile-list-role">Connected</span>`
-                    : `<button type="button" class="btn btn-secondary btn-sm profile-link-provider-btn" data-provider="${esc(providerId)}">Connect</button>`}
+                    : disabledProvider
+                      ? `<span class="profile-list-role">Disabled</span>`
+                      : `<button type="button" class="btn btn-secondary btn-sm profile-link-provider-btn" data-provider="${esc(providerId)}">Connect</button>`}
                 </div>`;
             }).join("")}
           </div>
@@ -3675,8 +3702,9 @@ async function showVerifySubmissions() {
   const verifyView = document.getElementById("verify-view");
   verifyView.style.display = "block";
 
-  // Access check — maintainer / team / admin
-  if (!currentUser || !canModerateContent) {
+  // Access check — server-verified maintainer / team / admin
+  const serverAuthz = currentUser ? await verifyAdminAccessServerSide({ requireSiteAdmin: false }) : { authorized: false };
+  if (!currentUser || !canModerateContent || !serverAuthz.authorized) {
     verifyView.innerHTML = `<div class="empty-state"><h3>Access Denied</h3><p>Maintainer access is required to verify submissions.</p><a href="/">← Back to library</a></div>`;
     return;
   }
@@ -4127,7 +4155,8 @@ async function showTeamManagePage() {
   const manageView = document.getElementById("team-manage-view");
   manageView.style.display = "block";
 
-  if (!currentUser || !isAdmin) {
+  const serverAuthz = currentUser ? await verifyAdminAccessServerSide({ requireSiteAdmin: true }) : { authorized: false };
+  if (!currentUser || !isAdmin || !serverAuthz.authorized) {
     manageView.innerHTML = `<div class="empty-state"><h3>Access Denied</h3><p>Only admins can manage the team.</p><a href="/team">← Back to team page</a></div>`;
     return;
   }
@@ -4482,9 +4511,10 @@ async function showAdminDashboard() {
   const adminView = document.getElementById("admin-view");
   adminView.style.display = "block";
 
-  if (!currentUser || !canModerateContent) {
+  const serverAuthz = currentUser ? await verifyAdminAccessServerSide({ requireSiteAdmin: false }) : { authorized: false };
+  if (!currentUser || !canModerateContent || !serverAuthz.authorized) {
     adminView.innerHTML = `<div class="empty-state"><h3>Access Denied</h3><p>Maintainer access required.</p><a href="/">← Back</a></div>`;
-    console.warn("[Admin] Access denied — currentUser:", !!currentUser, "canModerateContent:", canModerateContent, "role:", userRecord?.role);
+    console.warn("[Admin] Access denied — currentUser:", !!currentUser, "canModerateContent:", canModerateContent, "serverAuthorized:", serverAuthz.authorized);
     return;
   }
 
@@ -6999,20 +7029,25 @@ function isValidLogoURL(url) {
   if (!url) return true; // logo is optional
   try {
     const parsed = new URL(url, location.href);
-    // Only allow https: scheme
+    // Allow local backend R2 media proxy routes on same origin
+    if (parsed.origin === location.origin && parsed.pathname.startsWith("/api/media/file/")) {
+      return /\.(jpe?g|png|webp|avif|svg|ico)(\?.*)?$/i.test(parsed.pathname);
+    }
+    // Only allow https: scheme for external URLs
     if (parsed.protocol !== "https:") return false;
     // Allowlist of trusted image hostnames
     const trustedHosts = [
       "firebasestorage.googleapis.com",
+      "cdn.openlib.online",
       "raw.githubusercontent.com",
       "i.imgur.com",
       "imgur.com",
       "upload.wikimedia.org"
     ];
     const isTrustedHost = trustedHosts.some(h => parsed.hostname === h || parsed.hostname.endsWith("." + h));
-    if (isTrustedHost) return true;
+    if (isTrustedHost || parsed.hostname.endsWith(".r2.dev")) return true;
     // SVG URLs are rendered via <img>; uploaded SVG logos are validated separately.
-    return /\.(jpe?g|png|webp|svg)(\?.*)?$/i.test(parsed.pathname);
+    return /\.(jpe?g|png|webp|avif|svg|ico)(\?.*)?$/i.test(parsed.pathname);
   } catch {
     return false;
   }
@@ -7387,8 +7422,23 @@ async function updateAuthUI(user) {
 
   if (user) {
     trigger.dataset.authState = "signed-in";
-    // Create/update user record in Firestore
+    // Resolve profile, governance role, and Firebase UID aliases from Supabase backend
     userRecord = await createOrUpdateUserRecord(user);
+    if (!userRecord) {
+      isSiteAdmin = false;
+      isAdmin = false;
+      canModerateContent = false;
+      if (adminLink) adminLink.style.display = "none";
+      trigger.dataset.authState = "signed-out";
+      trigger.innerHTML = `<span id="auth-icon">${iconImg("account")}</span><span id="auth-label">Sign in</span>`;
+      content.innerHTML = `
+        <button class="auth-option google" id="google-signin-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
+          Google
+        </button>
+      `;
+      return;
+    }
     isSiteAdmin = userRecord && roleCanManageUsers(userRecord.role);
     isAdmin = userRecord && roleCanManageSite(userRecord.role);
     canModerateContent = userRecord && roleCanModerateContent(userRecord.role);
@@ -7434,10 +7484,10 @@ async function updateAuthUI(user) {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
         Google
       </button>
-      <button class="auth-option github" id="github-signin-btn">
+      ${isGitHubAuthEnabled() ? `<button class="auth-option github" id="github-signin-btn">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
         GitHub
-      </button>
+      </button>` : ""}
     `;
   }
 }
@@ -7459,8 +7509,18 @@ function handleSignInFailure(err, closeMenu) {
     return;
   }
 
+  if (err.code === "auth/provider-disabled") {
+    showToast(err.message || "This sign-in provider is temporarily disabled.");
+    return;
+  }
+
+  if (err.code === "access_denied" || err.code === "auth/oauth-callback-error") {
+    showToast("Sign-in was cancelled or denied. Please try again.");
+    return;
+  }
+
   let message = err.code === "auth/unauthorized-domain"
-    ? "Sign-in failed: add this domain in Firebase Auth settings."
+    ? "Sign-in failed: add this domain in Auth settings."
     : `Sign-in failed: ${err.message || err.code || "Unknown error"}`;
   if (err.code === "auth/credential-already-in-use") {
     message = "That SSO account is already linked to another OpenLib user.";
@@ -8747,6 +8807,8 @@ function handleRoute() {
     showTeamManagePage();
   } else if (path === "/team") {
     showOpenLibTeamPage();
+  } else if (path === "/auth/callback") {
+    showHome();
   } else if (path === "/" || path === "") {
     showHome();
   } else {
@@ -9008,22 +9070,20 @@ async function init() {
     history.replaceState(null, "", cleanPath);
   }
 
-  await loadCategoryTaxonomy();
-  populateCategorySelects();
   initTheme();
-  await initAuth();
-  registerPwaServiceWorker();
 
+  // Parallelize startup network calls and render immediately once data arrives
+  await Promise.all([
+    loadCategoryTaxonomy().then(() => populateCategorySelects()),
+    initAuth(),
+    loadApps()
+  ]);
+
+  registerPwaServiceWorker();
   // Defer version update checks so homepage rendering never waits on config reads.
   startUpdateChecks();
 
-  // Load data from Firestore
-  await loadApps();
-
-  buildFilters();
-  renderGrid(getFiltered());
-
-  // Route
+  // Route handles initial view rendering (including home grid) without duplicate work
   handleRoute();
   window.addEventListener("popstate", handleRoute);
 
@@ -9049,7 +9109,7 @@ async function init() {
     if (location.pathname === "/" || location.pathname === "") {
       autoUpdatePageMeta("/", { searchQuery: q });
     }
-  }, 180));
+  }, 65));
   document.getElementById("submit-app-btn").addEventListener("click", openSubmitModal);
   document.getElementById("report-form").addEventListener("submit", handleReportSubmit);
   document.getElementById("submit-form").addEventListener("submit", handleSubmitApp);
@@ -9179,7 +9239,17 @@ async function init() {
       handleSignInFailure(err, () => loginModal.classList.remove("open"));
     }
   });
-  loginModal?.querySelector("#prompt-github-btn")?.addEventListener("click", async () => {
+  const promptGithubBtn = loginModal?.querySelector("#prompt-github-btn");
+  if (promptGithubBtn && !isGitHubAuthEnabled()) {
+    promptGithubBtn.hidden = true;
+    promptGithubBtn.disabled = true;
+    promptGithubBtn.setAttribute("aria-disabled", "true");
+  }
+  promptGithubBtn?.addEventListener("click", async () => {
+    if (!isGitHubAuthEnabled()) {
+      showToast("GitHub sign-in is temporarily disabled. Please sign in with Google.");
+      return;
+    }
     try {
       const user = await startProviderAuth("github");
       loginModal.classList.remove("open");

@@ -167,6 +167,8 @@ header {
 @media (max-width: 768px) {
   header {
     height: 56px;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   
   .header-inner {
@@ -403,6 +405,7 @@ header {
 
 .auth-option.google { border-color: var(--border); }
 .auth-option.github { border-color: var(--border); }
+.auth-option[hidden] { display: none !important; }
 .auth-option.signout { border-color: var(--accent-2); color: var(--accent-2); }
 .auth-option.signout:hover { background: rgba(224,92,58,0.08); }
 
@@ -436,8 +439,10 @@ header {
   padding: 4px 8px;
   letter-spacing: 0;
   height: 28px;
+  min-width: 74px;
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -543,6 +548,15 @@ header {
 .filters {
   display: grid;
   gap: 8px;
+  min-height: 36px;
+  contain: layout style;
+}
+
+@media (max-width: 768px) {
+  .filters {
+    min-height: 76px;
+    width: 100%;
+  }
 }
 
 .filter-row {
@@ -700,10 +714,32 @@ header {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  transition: transform var(--transition), box-shadow var(--transition), border-color var(--transition), background var(--transition);
+  transition: transform var(--transition), border-color var(--transition);
   position: relative;
   overflow: hidden;
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: 1px 235px;
+}
+
+.app-card-skeleton {
+  height: 235px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  header, .modal-overlay, .compare-hero {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .app-card {
+    transition: none;
+  }
 }
 
 .app-card:hover {
@@ -9996,7 +10032,9 @@ body:has(.modal-overlay.open) .auth-dropdown.open {
   border-radius: var(--radius-sm);
   padding: 16px;
   overflow: hidden;
-  transition: border-color var(--transition), transform var(--transition), background var(--transition);
+  transition: border-color var(--transition), transform var(--transition);
+  content-visibility: auto;
+  contain-intrinsic-size: 1px 160px;
 }
 
 .seo-app-item:hover {

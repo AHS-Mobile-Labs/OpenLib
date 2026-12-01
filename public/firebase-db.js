@@ -1,11 +1,35 @@
-// ── Firebase Database Module ─────────────────────────────────────────────────
-// Extended Firestore operations: users, organizations, versions, recommendations, admin
+// ── OpenLib Database Facade ─────────────────────────────────────────────────
+// Routed cleanly to Node.js 22 + Supabase PostgreSQL backend APIs.
+// Full original Firestore implementation preserved in firebase-db.rollback.js.
 
-import {
-  collection, addDoc, query, where, getDocs, updateDoc,
-  doc, setDoc, getDoc, orderBy, limit, increment, deleteDoc, getCountFromServer
-} from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
-import { db } from './firebase-config.js?v=1795721619';
+import { getAccessToken, refreshAccessToken, getCurrentUser, clearAppsCache } from './firebase-config.js?v=1795721619';
+
+async function getBearerToken() {
+  return getAccessToken() || (await refreshAccessToken().catch(() => null));
+}
+
+async function authApiFetch(apiPath, { method = "GET", body, requireAuth = true } = {}) {
+  const token = await getBearerToken();
+  if (requireAuth && !token) {
+    throw new Error("Authentication required");
+  }
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(apiPath, {
+    method,
+    headers,
+    credentials: "same-origin",
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Auth API failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
 
 const ADMIN_ROLES = ["admin"];
 const TEAM_ROLES = ["admin", "openlib-team"];
@@ -113,144 +137,49 @@ function mergeReputation(existing) {
   return { ...baseReputation(), ...(existing || {}) };
 }
 
-async function logRoleChange({ uid, actorUid, fromRole, toRole, reason, automatic = false }) {
-  await addDoc(collection(db, "role_change_log"), {
-    uid,
-    actorUid: actorUid || "system",
-    fromRole: fromRole || "user",
-    toRole,
-    reason: reason || "",
-    automatic: !!automatic,
-    createdAt: new Date().toISOString()
-  });
-}
-
-async function promoteToContributorIfEligible(record, actorUid = "system") {
-  if (!meetsContributorRequirements(record)) return record;
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "user_records", record.uid || record.id), {
-    role: "contributor",
-    contributorSince: now,
-    lastRoleChangeAt: now,
-    updatedAt: now
-  });
-  await logRoleChange({
-    uid: record.uid || record.id,
-    actorUid,
-    fromRole: record.role || "user",
-    toRole: "contributor",
-    reason: "Automatic contributor promotion: account age, verified email, reputation, approved submissions, and clean moderation history met.",
-    automatic: true
-  });
-  return {
-    ...record,
-    role: "contributor",
-    contributorSince: now,
-    lastRoleChangeAt: now,
-    updatedAt: now
-  };
-}
-
 // ═══════════════════════════════════════════════════════════════════════════════
 //  USER RECORDS — Collection: user_records/{uid}
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export async function createOrUpdateUserRecord(user) {
+  if (!user) return null;
   try {
-    const ref = doc(db, "user_records", user.uid);
-    const snap = await getDoc(ref);
-    const now = new Date().toISOString();
-    const providers = [...new Set((user.providerData || [])
-      .map(p => p.providerId)
-      .filter(Boolean))];
-    const primaryProvider = providers[0] || "unknown";
-
-    if (snap.exists()) {
-      const existingData = snap.data();
-      // Merge linked providers: union of existing + current
-      const existingProviders = existingData.linkedProviders || [existingData.provider].filter(Boolean);
-      const mergedProviders = [...new Set([...existingProviders, ...providers])]
-        .filter(provider => provider && provider !== "unknown");
-      const update = {
-        displayName: user.displayName || existingData.displayName,
-        email: user.email || existingData.email,
-        emailVerified: user.emailVerified === true || existingData.emailVerified === true,
-        photoURL: user.photoURL || existingData.photoURL,
-        provider: primaryProvider !== "unknown" ? primaryProvider : (existingData.provider || "unknown"),
-        linkedProviders: mergedProviders,
-        lastLoginAt: now,
-        updatedAt: now
-      };
-
-      await updateDoc(ref, update);
-      const updatedRecord = {
-        id: snap.id,
-        ...existingData,
-        ...update,
-        reputation: mergeReputation(existingData.reputation),
-        approvedAppSubmissions: existingData.approvedAppSubmissions || 0,
-        moderationActions: existingData.moderationActions || 0,
-        uid: existingData.uid || user.uid
-      };
-      return await promoteToContributorIfEligible(updatedRecord, user.uid);
-    } else {
-      const record = {
-        uid: user.uid,
-        displayName: user.displayName || "Anonymous",
-        email: user.email || "",
-        emailVerified: user.emailVerified === true,
-        photoURL: user.photoURL || "",
-        provider: primaryProvider,
-        linkedProviders: providers,
-        role: "user",
-        verified: false,
-        teamAccount: false,
-        reputation: baseReputation(),
-        approvedAppSubmissions: 0,
-        moderationActions: 0,
-        bio: "",
-        website: "",
-        organizations: [],
-        activity: {
-          appsSubmitted: 0,
-          editsProposed: 0,
-          ratingsGiven: 0,
-          reviewsDone: 0,
-          appsAdded: 0
-        },
-        preferences: { categories: [], platforms: [] },
-        createdAt: now,
-        updatedAt: now,
-        lastLoginAt: now
-      };
-      await setDoc(ref, record);
-      return { id: user.uid, ...record };
-    }
+    const sessionData = await authApiFetch("/api/auth/session", { requireAuth: true });
+    return sessionData?.userRecord || null;
   } catch (e) {
-    console.error("Error creating/updating user record:", e);
+    console.error("Error syncing Supabase user session:", e);
     return null;
   }
 }
 
 export async function getUserRecord(uid) {
+  if (!uid) return null;
   try {
-    const snap = await getDoc(doc(db, "user_records", uid));
-    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    const data = await authApiFetch(`/api/auth/resolve-uid?uid=${encodeURIComponent(uid)}`, { requireAuth: false });
+    return data?.userRecord || null;
   } catch (e) {
-    console.error("Error getting user record:", e);
+    if (e.status !== 404) {
+      console.error("Error resolving user record:", e);
+    }
     return null;
+  }
+}
+
+export async function verifyAdminAccessServerSide({ requireSiteAdmin = false } = {}) {
+  try {
+    const scope = requireSiteAdmin ? "site" : "moderator";
+    return await authApiFetch(`/api/auth/admin/check?scope=${scope}`, { requireAuth: true });
+  } catch (_) {
+    return { authorized: false, isAdmin: false, isSiteAdmin: false, canModerateContent: false, permissions: null };
   }
 }
 
 export async function findUserByEmail(email) {
   try {
     if (!email) return null;
-    const q = query(collection(db, "user_records"), where("email", "==", email));
-    const snap = await getDocs(q);
-    if (snap.empty) return null;
-    const d = snap.docs[0];
-    return { id: d.id, ...d.data() };
+    const users = await getAllUsers(200);
+    const norm = String(email).trim().toLowerCase();
+    return users.find(u => String(u.email || "").trim().toLowerCase() === norm) || null;
   } catch (e) {
     console.error("Error finding user by email:", e);
     return null;
@@ -258,57 +187,47 @@ export async function findUserByEmail(email) {
 }
 
 export async function updateUserProfile(uid, data) {
+  const current = getCurrentUser();
+  if (!current || (uid && uid !== current.uid)) {
+    throw new Error("Unauthorized: can only update your own profile");
+  }
   const allowed = ["displayName", "bio", "website", "preferences"];
-  const update = {};
-  allowed.forEach(k => { if (data[k] !== undefined) update[k] = data[k]; });
-  update.updatedAt = new Date().toISOString();
-  await updateDoc(doc(db, "user_records", uid), update);
+  const payload = {};
+  allowed.forEach(k => { if (data[k] !== undefined) payload[k] = data[k]; });
+  return await authApiFetch("/api/auth/profile", { method: "POST", body: payload, requireAuth: true });
 }
 
-export async function updateUserRole(uid, role, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || !isAdminRole(admin.role)) throw new Error("Unauthorized: Only admins can change roles");
-  if (!ROLE_CHANGE_ROLES.includes(role)) throw new Error("Invalid role");
-
-  const target = await getUserRecord(uid);
-  if (!target) throw new Error("User not found");
-  if (target.role === role) return;
-
-  const now = new Date().toISOString();
-  const update = { role, updatedAt: now, lastRoleChangeAt: now };
-  if (role === "contributor" && target.role !== "contributor") update.contributorSince = now;
-  if (role === "maintainer" && target.role !== "maintainer") update.maintainerSince = now;
-  await updateDoc(doc(db, "user_records", uid), update);
-  await logRoleChange({
-    uid,
-    actorUid: adminUid,
-    fromRole: target.role || "user",
-    toRole: role,
-    reason: "Manual admin role change",
-    automatic: false
+export async function updateUserRole(uid, role, _adminUid) {
+  return await authApiFetch(`/api/admin/users/${encodeURIComponent(uid)}/role`, {
+    method: "POST",
+    body: { role },
+    requireAuth: true
   });
 }
 
-export async function setAccountVerified(uid, verified, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || !isAdminRole(admin.role)) throw new Error("Unauthorized");
-  await updateDoc(doc(db, "user_records", uid), { verified: !!verified, updatedAt: new Date().toISOString() });
+export async function setAccountVerified(uid, verified, _adminUid) {
+  return await authApiFetch(`/api/admin/users/${encodeURIComponent(uid)}/verify`, {
+    method: "POST",
+    body: { verified: !!verified },
+    requireAuth: true
+  });
 }
 
-export async function setTeamAccount(uid, isTeam, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || !isAdminRole(admin.role)) throw new Error("Unauthorized");
-  await updateDoc(doc(db, "user_records", uid), { teamAccount: !!isTeam, updatedAt: new Date().toISOString() });
+export async function setTeamAccount(uid, isTeam, _adminUid) {
+  return await authApiFetch(`/api/admin/users/${encodeURIComponent(uid)}/team-account`, {
+    method: "POST",
+    body: { teamAccount: !!isTeam },
+    requireAuth: true
+  });
 }
 
 export async function getOpenLibTaxonomy() {
   try {
-    const snap = await getDoc(doc(db, "config", "taxonomy"));
-    if (!snap.exists()) return null;
-    const data = snap.data();
+    const data = await authApiFetch("/api/taxonomy", { requireAuth: false });
+    if (!data?.taxonomy) return null;
     return {
-      ...data,
-      categories: normalizeTaxonomyCategories(data.categories)
+      ...data.taxonomy,
+      categories: normalizeTaxonomyCategories(data.taxonomy.categories)
     };
   } catch (e) {
     console.error("Error getting taxonomy:", e);
@@ -316,27 +235,21 @@ export async function getOpenLibTaxonomy() {
   }
 }
 
-export async function updateOpenLibTaxonomy(categories, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || !isAdminRole(admin.role)) throw new Error("Only admins can manage categories");
-
+export async function updateOpenLibTaxonomy(categories, _adminUid) {
   const normalized = normalizeTaxonomyCategories(categories);
   if (!normalized.length) throw new Error("Add at least one category");
-
-  const update = {
-    categories: normalized,
-    updatedAt: new Date().toISOString(),
-    updatedBy: adminUid
-  };
-
-  await setDoc(doc(db, "config", "taxonomy"), update, { merge: true });
-  return update;
+  const data = await authApiFetch("/api/taxonomy", {
+    method: "PATCH",
+    body: { categories: normalized },
+    requireAuth: true
+  });
+  return data.taxonomy;
 }
 
 export async function getAllUsers(maxResults = 100) {
   try {
-    const snapshot = await getDocs(query(collection(db, "user_records"), limit(maxResults)));
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const data = await authApiFetch("/api/auth/admin/users", { requireAuth: true });
+    return Array.isArray(data?.users) ? data.users.slice(0, maxResults) : [];
   } catch (e) {
     console.error("Error getting users:", e);
     return [];
@@ -344,170 +257,79 @@ export async function getAllUsers(maxResults = 100) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  ORGANIZATIONS — Collection: organizations/{orgId}
+//  ORGANIZATIONS — Supabase organizations & organization_members APIs
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export async function createOrganization(data, creatorUid) {
-  const creator = await getUserRecord(creatorUid);
-  if (!creator) throw new Error("User not found");
-
-  const now = new Date().toISOString();
-  const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-
-  const existing = await getDocs(query(collection(db, "organizations"), where("slug", "==", slug)));
-  if (!existing.empty) throw new Error("Organization name already taken");
-
-  const orgData = {
-    name: data.name,
-    slug,
-    description: data.description || "",
-    logoURL: data.logoURL || "",
-    website: data.website || "",
-    ownerId: creatorUid,
-    ownerType: "user",
-    members: [{
-      uid: creatorUid,
-      role: "owner",
-      displayName: creator.displayName,
-      joinedAt: now
-    }],
-    verified: false,
-    apps: [],
-    createdAt: now,
-    updatedAt: now
-  };
-
-  const ref = await addDoc(collection(db, "organizations"), orgData);
-
-  const userOrgs = creator.organizations || [];
-  await updateDoc(doc(db, "user_records", creatorUid), {
-    organizations: [...userOrgs, ref.id],
-    updatedAt: now
+export async function createOrganization(data, _creatorUid) {
+  const res = await authApiFetch("/api/organizations", {
+    method: "POST",
+    body: data,
+    requireAuth: true
   });
-
-  return { id: ref.id, ...orgData };
+  return res.organization;
 }
 
 export async function getOrganization(orgId) {
+  if (!orgId) return null;
   try {
-    const snap = await getDoc(doc(db, "organizations", orgId));
-    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    const res = await authApiFetch(`/api/organizations/${encodeURIComponent(orgId)}`, { requireAuth: false });
+    return res.organization || null;
   } catch (e) {
+    if (e.status === 404) return null;
     console.error("Error getting org:", e);
     return null;
   }
 }
 
-export async function updateOrganization(orgId, data, uid) {
-  const org = await getOrganization(orgId);
-  if (!org) throw new Error("Organization not found");
-  const member = org.members.find(m => m.uid === uid);
-  if (!member || !["owner", "maintainer"].includes(member.role)) {
-    throw new Error("Unauthorized");
-  }
-  const allowed = ["name", "description", "logoURL", "website"];
-  const update = {};
-  allowed.forEach(k => { if (data[k] !== undefined) update[k] = data[k]; });
-  if (data.name) update.slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-  update.updatedAt = new Date().toISOString();
-  await updateDoc(doc(db, "organizations", orgId), update);
+export async function updateOrganization(orgId, data, _uid) {
+  const res = await authApiFetch(`/api/organizations/${encodeURIComponent(orgId)}`, {
+    method: "PATCH",
+    body: data,
+    requireAuth: true
+  });
+  return res.organization;
 }
 
-export async function addOrgMember(orgId, memberEmail, role, adminUid) {
-  const org = await getOrganization(orgId);
-  if (!org) throw new Error("Organization not found");
-  const admin = org.members.find(m => m.uid === adminUid);
-  if (!admin || !["owner", "maintainer"].includes(admin.role)) throw new Error("Unauthorized");
-
-  // Find user by email
-  const usersSnap = await getDocs(query(collection(db, "user_records"), where("email", "==", memberEmail)));
-  if (usersSnap.empty) throw new Error("User not found. They must sign in to OpenLib first.");
-  const memberUser = { id: usersSnap.docs[0].id, ...usersSnap.docs[0].data() };
-
-  if (org.members.some(m => m.uid === memberUser.uid)) throw new Error("Already a member");
-  const validRoles = ["contributor", "maintainer"];
-  if (!validRoles.includes(role)) throw new Error("Invalid role");
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "organizations", orgId), {
-    members: [...org.members, { uid: memberUser.uid, role, displayName: memberUser.displayName, joinedAt: now }],
-    updatedAt: now
+export async function addOrgMember(orgId, memberEmail, role, _adminUid) {
+  const res = await authApiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members`, {
+    method: "POST",
+    body: { email: memberEmail, role },
+    requireAuth: true
   });
-
-  const memberOrgs = memberUser.organizations || [];
-  if (!memberOrgs.includes(orgId)) {
-    await updateDoc(doc(db, "user_records", memberUser.uid), {
-      organizations: [...memberOrgs, orgId],
-      updatedAt: now
-    });
-  }
+  return res.organization;
 }
 
-export async function removeOrgMember(orgId, memberUid, adminUid) {
-  const org = await getOrganization(orgId);
-  if (!org) throw new Error("Organization not found");
-  if (memberUid === org.ownerId) throw new Error("Cannot remove the owner");
-  const admin = org.members.find(m => m.uid === adminUid);
-  if (!admin || admin.role !== "owner") throw new Error("Only the owner can remove members");
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "organizations", orgId), {
-    members: org.members.filter(m => m.uid !== memberUid),
-    updatedAt: now
-  });
-
-  const memberUser = await getUserRecord(memberUid);
-  if (memberUser) {
-    await updateDoc(doc(db, "user_records", memberUid), {
-      organizations: (memberUser.organizations || []).filter(id => id !== orgId),
-      updatedAt: now
-    });
-  }
+export async function removeOrgMember(orgId, memberUid, _adminUid) {
+  const res = await authApiFetch(
+    `/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(memberUid)}`,
+    { method: "DELETE", requireAuth: true }
+  );
+  return res.organization;
 }
 
-export async function transferOwnership(orgId, newOwnerUid, currentOwnerUid) {
-  const org = await getOrganization(orgId);
-  if (!org) throw new Error("Organization not found");
-  if (org.ownerId !== currentOwnerUid) throw new Error("Only the current owner can transfer ownership");
-
-  const newOwner = await getUserRecord(newOwnerUid);
-  if (!newOwner) throw new Error("New owner not found");
-
-  const now = new Date().toISOString();
-  let updatedMembers = org.members.map(m => {
-    if (m.uid === currentOwnerUid) return { ...m, role: "maintainer" };
-    if (m.uid === newOwnerUid) return { ...m, role: "owner" };
-    return m;
+export async function transferOwnership(orgId, newOwnerUid, _currentOwnerUid) {
+  const res = await authApiFetch(`/api/organizations/${encodeURIComponent(orgId)}/transfer`, {
+    method: "POST",
+    body: { newOwnerUid },
+    requireAuth: true
   });
-
-  if (!updatedMembers.some(m => m.uid === newOwnerUid)) {
-    updatedMembers.push({ uid: newOwnerUid, role: "owner", displayName: newOwner.displayName, joinedAt: now });
-  }
-
-  await updateDoc(doc(db, "organizations", orgId), {
-    ownerId: newOwnerUid,
-    members: updatedMembers,
-    updatedAt: now
-  });
+  return res.organization;
 }
 
-export async function transferToCorporation(orgId, corporationName, currentOwnerUid) {
-  const org = await getOrganization(orgId);
-  if (!org) throw new Error("Organization not found");
-  if (org.ownerId !== currentOwnerUid) throw new Error("Unauthorized");
-  await updateDoc(doc(db, "organizations", orgId), {
-    ownerType: "corporation",
-    corporationName,
-    updatedAt: new Date().toISOString()
+export async function transferToCorporation(orgId, corporationName, _currentOwnerUid) {
+  const res = await authApiFetch(`/api/organizations/${encodeURIComponent(orgId)}/transfer`, {
+    method: "POST",
+    body: { corporationName },
+    requireAuth: true
   });
+  return res.organization;
 }
 
 export async function getUserOrganizations(uid) {
+  if (!uid) return [];
   try {
-    const snapshot = await getDocs(collection(db, "organizations"));
-    return snapshot.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .filter(org => org.members?.some(m => m.uid === uid));
+    const res = await authApiFetch(`/api/organizations?userId=${encodeURIComponent(uid)}`, { requireAuth: false });
+    return res.organizations || [];
   } catch (e) {
     console.error("Error getting user orgs:", e);
     return [];
@@ -516,8 +338,8 @@ export async function getUserOrganizations(uid) {
 
 export async function getAllOrganizations(maxResults = 100) {
   try {
-    const snapshot = await getDocs(query(collection(db, "organizations"), limit(maxResults)));
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const res = await authApiFetch(`/api/organizations?limit=${encodeURIComponent(maxResults)}`, { requireAuth: false });
+    return res.organizations || [];
   } catch (e) {
     console.error("Error getting organizations:", e);
     return [];
@@ -564,178 +386,79 @@ export async function getUserOrgsWithPermission(uid, permission = "contributor")
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export async function submitAppWithOwner(payload, userId, ownerType = "user", ownerId = null, orgContext = null) {
-  const now = new Date().toISOString();
-  const submissionData = {
-    ...payload,
-    userId,
-    ownerType,
-    ownerId: ownerId || userId,
-    createdAt: now,
-    status: "pending"
-  };
-
-  // If submitting on behalf of an org, validate membership and store audit trail
-  if (ownerType === "organization" && ownerId) {
-    const org = await getOrganization(ownerId);
-    if (!org) throw new Error("Organization not found");
-    if (!getOrgMemberRole(org, userId)) throw new Error("You are not a member of this organization");
-    submissionData.submittedByUid = userId;
-    submissionData.submittedByName = orgContext?.submitterName || "Member";
-    submissionData.orgName = org.name;
-  }
-
-  const ref = await addDoc(collection(db, "submissions"), submissionData);
-  await incrementActivity(userId, "appsSubmitted");
-  return ref.id;
+  const data = await authApiFetch("/api/submissions", {
+    method: "POST",
+    body: {
+      ...payload,
+      ownerType,
+      ownerId: ownerId || userId,
+      submittedByName: orgContext?.submitterName
+    },
+    requireAuth: true
+  });
+  return data.submission?.id;
 }
 
 export async function getAppsByOwner(ownerId) {
+  if (!ownerId) return [];
   try {
-    const q1 = query(collection(db, "apps"), where("ownerId", "==", ownerId));
-    const snap1 = await getDocs(q1);
-    const results = snap1.docs.map(d => ({ id: d.id, ...d.data() }));
-
-    const q2 = query(collection(db, "apps"), where("addedBy.uid", "==", ownerId));
-    const snap2 = await getDocs(q2);
-    snap2.docs.forEach(d => {
-      if (!results.some(r => r.id === d.id)) results.push({ id: d.id, ...d.data() });
-    });
-
-    return results;
+    const data = await authApiFetch(`/api/apps?owner=${encodeURIComponent(ownerId)}&limit=500`, { requireAuth: false });
+    return Array.isArray(data?.apps) ? data.apps : [];
   } catch (e) {
     console.error("Error getting apps by owner:", e);
     return [];
   }
 }
 
-export async function transferAppOwnership(appId, newOwnerId, newOwnerType, currentOwnerUid) {
-  const appSnap = await getDoc(doc(db, "apps", appId));
-  if (!appSnap.exists()) throw new Error("App not found");
-
-  const app = appSnap.data();
-  const isOwner = app.addedBy?.uid === currentOwnerUid || app.ownerId === currentOwnerUid;
-  if (!isOwner) {
-    const user = await getUserRecord(currentOwnerUid);
-    if (!user || !["admin", "openlib-team"].includes(user.role)) throw new Error("Unauthorized");
-  }
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "apps", appId), { ownerId: newOwnerId, ownerType: newOwnerType, updatedAt: now });
+export async function transferAppOwnership(appId, newOwnerId, newOwnerType, _currentOwnerUid) {
+  const result = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/transfer-ownership`, {
+    method: "POST",
+    body: { newOwnerId, newOwnerType },
+    requireAuth: true
+  });
+  clearAppsCache();
+  return result.app;
 }
 
 // ── App Version History ──────────────────────────────────────────────────────
 
-async function getNextVersionNumber(appId) {
-  try {
-    const q = query(collection(db, "app_versions"), where("appId", "==", appId), orderBy("versionNumber", "desc"), limit(1));
-    const snap = await getDocs(q);
-    if (!snap.empty && snap.docs[0].data().versionNumber != null) {
-      return snap.docs[0].data().versionNumber + 1;
-    }
-  } catch (e) {
-    // Index may not be ready yet — fall back
-  }
-  // Fallback: count all existing versions for this app
-  const fallbackQ = query(collection(db, "app_versions"), where("appId", "==", appId));
-  const fallbackSnap = await getDocs(fallbackQ);
-  return fallbackSnap.size + 1;
-}
-
-export async function createAppVersion(appId, { changes, commitMessage, authorUid, type = "edit", editRequestId = null }) {
-  const now = new Date().toISOString();
-  const user = await getUserRecord(authorUid);
-  const appSnap = await getDoc(doc(db, "apps", appId));
-  const fullSnapshot = appSnap.exists() ? appSnap.data() : {};
-  const versionNumber = await getNextVersionNumber(appId);
-
-  // Build human-readable summary
-  const changedKeys = Object.keys(changes || {});
-  const summary = changedKeys.length
-    ? changedKeys.map(k => {
-        const c = changes[k];
-        const fmtVal = v => {
-          if (v == null) return "—";
-          if (Array.isArray(v)) return v.length ? v.map(i => typeof i === "object" ? JSON.stringify(i) : String(i)).join(", ") : "—";
-          if (typeof v === "object") return JSON.stringify(v);
-          return String(v);
-        };
-        const oldVal = fmtVal(c?.old).slice(0, 60);
-        const newVal = fmtVal(c?.new).slice(0, 60);
-        return `${k}: "${oldVal}" → "${newVal}"`;
-      }).join("; ")
-    : type === "initial" ? "Initial app listing" : commitMessage;
-
-  const version = {
-    appId,
-    versionNumber,
-    type,
-    changes: changes || {},
-    commitMessage,
-    summary,
-    authorUid,
-    authorName: user?.displayName || "Unknown",
-    authorPhoto: user?.photoURL || "",
-    editRequestId: editRequestId || null,
-    fullSnapshot,
-    createdAt: now
-  };
-  const ref = await addDoc(collection(db, "app_versions"), version);
-  return { id: ref.id, ...version };
+export async function createAppVersion(appId, { changes, commitMessage, type = "edit", editRequestId = null, fullSnapshot, expectedLatestVersion }) {
+  const result = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/versions`, {
+    method: "POST",
+    body: { changes, commitMessage, type, editRequestId, fullSnapshot, expectedLatestVersion },
+    requireAuth: true
+  });
+  return result.version;
 }
 
 export async function getAppVersions(appId) {
+  if (!appId) return [];
   try {
-    const q = query(collection(db, "app_versions"), where("appId", "==", appId), orderBy("versionNumber", "desc"));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/versions`, { requireAuth: false });
+    return Array.isArray(data?.versions) ? data.versions : [];
   } catch (e) {
-    // Fallback if versionNumber index not ready
-    try {
-      const q2 = query(collection(db, "app_versions"), where("appId", "==", appId), orderBy("createdAt", "desc"));
-      const snapshot = await getDocs(q2);
-      return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    } catch (e2) {
-      console.error("Error getting app versions:", e2);
-      return [];
-    }
+    console.error("Error getting app versions:", e);
+    return [];
   }
 }
 
-export async function restoreAppVersion(appId, versionId, adminUid) {
-  if (!(await isAdminOrTeam(adminUid))) throw new Error("Unauthorized");
-
-  const vSnap = await getDoc(doc(db, "app_versions", versionId));
-  if (!vSnap.exists()) throw new Error("Version not found");
-  const version = vSnap.data();
-  if (version.appId !== appId) throw new Error("Version does not belong to this app");
-  if (!version.fullSnapshot || !Object.keys(version.fullSnapshot).length) throw new Error("No snapshot available for this version");
-
-  const appRef = doc(db, "apps", appId);
-  const appSnap = await getDoc(appRef);
-  if (!appSnap.exists()) throw new Error("App not found");
-
-  const currentData = appSnap.data();
-  const restoreData = { ...version.fullSnapshot };
-  // Preserve system fields
-  const preserve = ["id", "likes", "dislikes", "views", "addedBy", "ownerId", "ownerType", "createdAt"];
-  preserve.forEach(k => { if (currentData[k] !== undefined) restoreData[k] = currentData[k]; });
-  restoreData.updatedAt = new Date().toISOString();
-
-  // Build changes for the restore version entry
-  const restoreChanges = {};
-  Object.keys(restoreData).forEach(k => {
-    if (!preserve.includes(k) && JSON.stringify(currentData[k]) !== JSON.stringify(restoreData[k])) {
-      restoreChanges[k] = { old: currentData[k], new: restoreData[k] };
-    }
+export async function updateAppVersionMetadata(appId, versionId, { commitMessage, summary }) {
+  const result = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/versions/${encodeURIComponent(versionId)}`, {
+    method: "PATCH",
+    body: { commitMessage, summary },
+    requireAuth: true
   });
+  return result.version;
+}
 
-  await updateDoc(appRef, restoreData);
-  await createAppVersion(appId, {
-    changes: restoreChanges,
-    commitMessage: `Restored to version #${version.versionNumber}`,
-    authorUid: adminUid,
-    type: "restore"
+export async function restoreAppVersion(appId, versionId, _adminUid) {
+  const result = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/versions/${encodeURIComponent(versionId)}/restore`, {
+    method: "POST",
+    body: {},
+    requireAuth: true
   });
+  clearAppsCache();
+  return result;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -743,175 +466,76 @@ export async function restoreAppVersion(appId, versionId, adminUid) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export async function addReviewComment(editRequestId, commentText, user) {
-  const now = new Date().toISOString();
-  const comment = {
-    editRequestId,
+  const cleanId = String(editRequestId || "").trim();
+  const payload = {
     text: commentText,
-    authorUid: user.uid,
-    authorName: user.displayName || "Anonymous",
-    authorPhoto: user.photoURL || "",
     type: "comment",
-    createdAt: now
+    authorName: user?.displayName || "Anonymous"
   };
-  const ref = await addDoc(collection(db, "review_comments"), comment);
-  return { id: ref.id, ...comment };
+  const data = await authApiFetch(`/api/edit-requests/${encodeURIComponent(cleanId)}/comments`, {
+    method: "POST",
+    body: payload
+  });
+  return data.comment;
 }
 
 export async function getReviewComments(editRequestId) {
   try {
-    const q = query(
-      collection(db, "review_comments"),
-      where("editRequestId", "==", editRequestId),
-      orderBy("createdAt", "asc")
-    );
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const cleanId = String(editRequestId || "").trim();
+    if (!cleanId) return [];
+    const data = await authApiFetch(`/api/edit-requests/${encodeURIComponent(cleanId)}/comments`, {
+      requireAuth: false
+    });
+    return data.comments || [];
   } catch (e) {
     console.error("Error getting review comments:", e);
     return [];
   }
 }
 
-export async function approveEditRequest(editRequestId, reviewerUid) {
-  const reviewer = await getUserRecord(reviewerUid);
-  if (!reviewer || !["maintainer", "admin", "openlib-team"].includes(reviewer.role)) {
-    throw new Error("Only maintainers and admins can approve edit requests");
-  }
-
-  const now = new Date().toISOString();
-  const erRef = doc(db, "edit_requests", editRequestId);
-  const erSnap = await getDoc(erRef);
-  if (!erSnap.exists()) throw new Error("Edit request not found");
-
-  const er = erSnap.data();
-  const approvals = er.approvals || [];
-  if (approvals.includes(reviewerUid)) throw new Error("Already approved");
-
-  await updateDoc(erRef, { approvals: [...approvals, reviewerUid], updatedAt: now });
-
-  await addDoc(collection(db, "review_comments"), {
-    editRequestId,
-    text: "Approved this edit request",
-    authorUid: reviewerUid,
-    authorName: reviewer.displayName,
-    authorPhoto: reviewer.photoURL || "",
-    type: "approval",
-    createdAt: now
+export async function approveEditRequest(editRequestId, _reviewerUid) {
+  const data = await authApiFetch(`/api/edit-requests/${encodeURIComponent(editRequestId)}/approve`, {
+    method: "POST",
+    body: {},
+    requireAuth: true
   });
-
-  await incrementActivity(reviewerUid, "reviewsDone");
+  return data.editRequest;
 }
 
-export async function mergeEditRequest(editRequestId, mergerUid) {
-  const merger = await getUserRecord(mergerUid);
-  if (!merger || !isContentModeratorRole(merger.role)) {
-    throw new Error("Only maintainers and admins can merge edit requests");
-  }
-
-  const erRef = doc(db, "edit_requests", editRequestId);
-  const erSnap = await getDoc(erRef);
-  if (!erSnap.exists()) throw new Error("Edit request not found");
-
-  const er = erSnap.data();
-  if (er.status !== "open") throw new Error("Edit request is not open");
-
-  const now = new Date().toISOString();
-  const appRef = doc(db, "apps", er.appId);
-  const appSnap = await getDoc(appRef);
-  if (!appSnap.exists()) throw new Error("App not found");
-
-  const oldData = appSnap.data();
-  const changes = { ...er.changes };
-  delete changes.reason;
-
-  // Build version changes with old/new for audit trail
-  const versionChanges = {};
-  const mergeSnapshot = {};
-  Object.keys(changes).forEach(key => {
-    versionChanges[key] = { old: oldData[key], new: changes[key] };
-    mergeSnapshot[key] = oldData[key] ?? null;
+export async function mergeEditRequest(editRequestId, _mergerUid) {
+  const data = await authApiFetch(`/api/edit-requests/${encodeURIComponent(editRequestId)}/merge`, {
+    method: "POST",
+    body: {},
+    requireAuth: true
   });
-
-  await updateDoc(appRef, { ...changes, updatedAt: now });
-  await createAppVersion(er.appId, {
-    changes: versionChanges,
-    commitMessage: `Merged edit request: ${er.changes.reason || "No reason provided"}`,
-    authorUid: mergerUid,
-    type: "edit",
-    editRequestId
-  });
-
-  // Lock the edit request with merge snapshot for permanent audit
-  await updateDoc(erRef, {
-    status: "merged",
-    mergedBy: mergerUid,
-    mergedAt: now,
-    updatedAt: now,
-    mergeSnapshot: mergeSnapshot,
-    locked: true
-  });
-
-  await addDoc(collection(db, "review_comments"), {
-    editRequestId,
-    text: "Merged this edit request",
-    authorUid: mergerUid,
-    authorName: merger.displayName,
-    authorPhoto: merger.photoURL || "",
-    type: "merge",
-    createdAt: now
-  });
+  clearAppsCache();
+  return data;
 }
 
-export async function rejectEditRequest(editRequestId, reviewerUid, reason) {
-  const reviewer = await getUserRecord(reviewerUid);
-  if (!reviewer || !["maintainer", "admin", "openlib-team"].includes(reviewer.role)) {
-    throw new Error("Unauthorized");
-  }
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "edit_requests", editRequestId), {
-    status: "closed",
-    closedBy: reviewerUid,
-    closeReason: reason,
-    updatedAt: now
+export async function rejectEditRequest(editRequestId, _reviewerUid, reason) {
+  const data = await authApiFetch(`/api/edit-requests/${encodeURIComponent(editRequestId)}/reject`, {
+    method: "POST",
+    body: { reason: reason || "" },
+    requireAuth: true
   });
-
-  await addDoc(collection(db, "review_comments"), {
-    editRequestId,
-    text: reason || "Rejected",
-    authorUid: reviewerUid,
-    authorName: reviewer.displayName,
-    authorPhoto: reviewer.photoURL || "",
-    type: "rejection",
-    createdAt: now
-  });
+  return data.editRequest;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  RECOMMENDATIONS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export async function trackActivity(uid, action, data) {
+export async function trackActivity(_uid, action, data = {}) {
   try {
-    await addDoc(collection(db, "user_activity"), {
-      uid,
-      action,
-      ...data,
-      timestamp: new Date().toISOString()
+    const token = await getBearerToken();
+    if (!token) return;
+    await authApiFetch("/api/activity", {
+      method: "POST",
+      body: { action, appId: data?.appId || null, metadata: data },
+      requireAuth: true
     });
   } catch (e) {
     console.error("Error tracking activity:", e);
-  }
-}
-
-async function incrementActivity(uid, field) {
-  try {
-    await updateDoc(doc(db, "user_records", uid), {
-      [`activity.${field}`]: increment(1),
-      updatedAt: new Date().toISOString()
-    });
-  } catch (e) {
-    console.error("Error incrementing activity:", e);
   }
 }
 
@@ -985,286 +609,89 @@ export async function isContentModerator(uid) {
   return user && isContentModeratorRole(user.role);
 }
 
-export async function adminAddApp(appData, adminUid) {
-  if (!(await isAdminOrTeam(adminUid))) throw new Error("Unauthorized");
-
-  const admin = await getUserRecord(adminUid);
-  const now = new Date().toISOString();
-  const id = appData.id || appData.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-
-  const existing = await getDoc(doc(db, "apps", id));
-  if (existing.exists()) throw new Error("App with this ID already exists");
-
-  // Resolve addedBy and ownership from admin controls
-  let addedBy, ownerType, ownerId;
-  const addedByType = appData._addedByType || "openlib";
-  const explicitOwnerId = appData._ownerId || null;
-
-  if (addedByType === "user" && explicitOwnerId) {
-    const ownerRecord = await getUserRecord(explicitOwnerId);
-    addedBy = {
-      type: "user",
-      name: ownerRecord?.displayName || "Anonymous",
-      uid: explicitOwnerId,
-      role: ownerRecord?.role || "user",
-      photoURL: ownerRecord?.photoURL || ""
-    };
-    ownerType = "user";
-    ownerId = explicitOwnerId;
-  } else if (addedByType === "organization" && explicitOwnerId) {
-    const org = await getOrganization(explicitOwnerId);
-    addedBy = {
-      type: "user",
-      name: org?.name || "Organization",
-      uid: adminUid,
-      role: admin?.role || "admin"
-    };
-    ownerType = "organization";
-    ownerId = explicitOwnerId;
-  } else if (addedByType === "admin") {
-    addedBy = { type: "openlib-team", name: admin?.displayName || "Admin", uid: adminUid, role: admin?.role || "admin" };
-    ownerType = "openlib-team";
-    ownerId = adminUid;
-  } else {
-    addedBy = { type: "openlib-team", name: "OpenLib Team", uid: adminUid };
-    ownerType = "openlib-team";
-    ownerId = adminUid;
-  }
-
-  // Strip internal control fields before saving
-  const { _addedByType, _ownerId, _visibility, _verified, ...cleanData } = appData;
-
-  const fullData = {
-    ...cleanData,
-    id,
-    likes: 0,
-    dislikes: 0,
-    views: 0,
-    downloads: 0,
-    opens: 0,
-    addedBy,
-    ownerType,
-    ownerId,
-    moderationStatus: _visibility || "active",
-    openSourceVerified: _verified === "true" || _verified === true,
-    createdAt: now,
-    updatedAt: now
-  };
-
-  await setDoc(doc(db, "apps", id), fullData);
-
-  await createAppVersion(id, {
-    changes: {},
-    commitMessage: "Initial app listing by " + (addedByType === "openlib" ? "OpenLib Team" : admin?.displayName || "Admin"),
-    authorUid: adminUid,
-    type: "initial"
+export async function adminAddApp(appData, _adminUid) {
+  const result = await authApiFetch("/api/apps", {
+    method: "POST",
+    body: appData,
+    requireAuth: true
   });
-
-  await incrementActivity(adminUid, "appsAdded");
-  return { id, ...fullData };
+  clearAppsCache();
+  return result.app;
 }
 
-export async function adminUpdateApp(appId, data, adminUid) {
-  if (!(await isAdminOrTeam(adminUid))) throw new Error("Unauthorized");
-
-  const appRef = doc(db, "apps", appId);
-  const appSnap = await getDoc(appRef);
-  if (!appSnap.exists()) throw new Error("App not found");
-
-  const oldData = appSnap.data();
-  const now = new Date().toISOString();
-  const versionChanges = {};
-  Object.keys(data).forEach(key => {
-    if (JSON.stringify(oldData[key]) !== JSON.stringify(data[key])) {
-      versionChanges[key] = { old: oldData[key], new: data[key] };
-    }
+export async function adminUpdateApp(appId, data, _adminUid) {
+  const result = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}`, {
+    method: "PATCH",
+    body: data,
+    requireAuth: true
   });
-
-  await updateDoc(appRef, { ...data, updatedAt: now });
-
-  if (Object.keys(versionChanges).length > 0) {
-    await createAppVersion(appId, {
-      changes: versionChanges,
-      commitMessage: "Admin override edit",
-      authorUid: adminUid,
-      type: "edit"
-    });
-  }
+  clearAppsCache();
+  return result;
 }
 
-export async function adminRemoveApp(appId, adminUid) {
-  if (!(await isAdmin(adminUid))) throw new Error("Only admins can permanently delete apps");
-  await deleteDoc(doc(db, "apps", appId));
+export async function adminRemoveApp(appId, _adminUid) {
+  const res = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}`, {
+    method: "DELETE",
+    requireAuth: true
+  });
+  clearAppsCache();
+  return res;
 }
 
 export async function getAllPendingSubmissions() {
-  try {
-    const q = query(collection(db, "submissions"), where("status", "==", "pending"), orderBy("createdAt", "desc"));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-  } catch (e) {
-    console.error("Error getting submissions:", e);
-    return [];
-  }
+  return await getAllSubmissions("pending", 100);
 }
 
 export async function getAllEditRequests(statusFilter, maxResults = 100) {
   try {
-    let q;
-    if (statusFilter) {
-      q = query(collection(db, "edit_requests"), where("status", "==", statusFilter), orderBy("createdAt", "desc"), limit(maxResults));
-    } else {
-      q = query(collection(db, "edit_requests"), orderBy("createdAt", "desc"), limit(maxResults));
-    }
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const qs = new URLSearchParams();
+    if (statusFilter) qs.set("status", statusFilter);
+    qs.set("limit", String(maxResults || 100));
+    const data = await authApiFetch(`/api/edit-requests?${qs.toString()}`, { requireAuth: false });
+    return data.editRequests || [];
   } catch (e) {
     console.error("Error getting all edit requests:", e);
     return [];
   }
 }
 
-export async function approveSubmission(submissionId, adminUid) {
-  if (!(await isContentModerator(adminUid))) throw new Error("Unauthorized");
-
-  const subRef = doc(db, "submissions", submissionId);
-  const subSnap = await getDoc(subRef);
-  if (!subSnap.exists()) throw new Error("Submission not found");
-
-  const sub = subSnap.data();
-  if (sub.status !== "pending") throw new Error("Already processed");
-
-  const now = new Date().toISOString();
-  const admin = await getUserRecord(adminUid);
-  const id = sub.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-
-  // Resolve addedBy attribution based on ownership type
-  const submitter = await getUserRecord(sub.userId);
-  let addedByData;
-  if (sub.ownerType === "organization" && sub.ownerId) {
-    // Organization submission — attribute to the org
-    const org = await getOrganization(sub.ownerId);
-    addedByData = {
-      type: "organization",
-      name: org?.name || "Organization",
-      uid: sub.ownerId,
-      role: "organization",
-      photoURL: org?.logoURL || ""
-    };
-  } else if (submitter && ["admin", "openlib-team"].includes(submitter.role)) {
-    // Admin/team submissions are attributed to OpenLib Official
-    addedByData = { type: "openlib-team", name: "OpenLib Team", uid: sub.userId, role: submitter.role };
-  } else {
-    // Regular user submissions show the user's profile
-    addedByData = {
-      type: "user",
-      name: submitter?.displayName || "Anonymous",
-      uid: sub.userId,
-      role: submitter?.role || "user",
-      photoURL: submitter?.photoURL || ""
-    };
-  }
-
-  const appData = {
-    name: sub.name,
-    logo: sub.logo || "",
-    category: sub.category,
-    subcategory: sub.subcategory || GENERAL_SUBCATEGORY,
-    description: sub.description,
-    fullDescription: sub.fullDescription || "",
-    features: sub.features || [],
-    uses: sub.uses,
-    alternative: sub.alternative,
-    download: sub.download,
-    source: sub.source,
-    website: sub.website || "",
-    docs: sub.docs || "",
-    maintainer: sub.maintainer,
-    developer: sub.developer || "",
-    developerUrl: sub.developerUrl || "",
-    license: sub.license || "",
-    version: sub.version || "1.0.0",
-    fileSize: sub.fileSize || "",
-    tags: sub.tags || [],
-    screenshots: sub.screenshots || [],
-    installMethods: sub.installMethods || [],
-    systemRequirements: sub.systemRequirements || "",
-    comparisonData: sub.comparisonData || null,
-    platforms: sub.platforms || [],
-    likes: 0,
-    dislikes: 0,
-    views: 0,
-    downloads: 0,
-    opens: 0,
-    addedBy: addedByData,
-    ownerType: sub.ownerType || "user",
-    ownerId: sub.ownerId || sub.userId,
-    createdAt: now,
-    updatedAt: now
-  };
-
-  // Audit trail: if submitted on behalf of an org, record which member submitted
-  if (sub.ownerType === "organization" && sub.submittedByUid) {
-    appData.submittedByUid = sub.submittedByUid;
-    appData.submittedByName = sub.submittedByName || "";
-  }
-
-  await setDoc(doc(db, "apps", id), appData);
-  await updateDoc(subRef, { status: "approved", reviewedBy: adminUid, reviewedAt: now });
-
-  await createAppVersion(id, {
-    changes: {},
-    commitMessage: `App submitted by user, approved by ${admin?.displayName || "admin"}`,
-    authorUid: sub.userId,
-    type: "initial"
+export async function approveSubmission(submissionId, _adminUid) {
+  const data = await authApiFetch(`/api/submissions/${encodeURIComponent(submissionId)}/approve`, {
+    method: "POST",
+    body: {},
+    requireAuth: true
   });
-
-  return { id, ...appData };
+  clearAppsCache();
+  return data.app;
 }
 
-export async function rejectSubmission(submissionId, adminUid, reason) {
-  if (!(await isContentModerator(adminUid))) throw new Error("Unauthorized");
-  await updateDoc(doc(db, "submissions", submissionId), {
-    status: "rejected",
-    reviewedBy: adminUid,
-    rejectReason: reason,
-    reviewedAt: new Date().toISOString()
+export async function rejectSubmission(submissionId, _adminUid, reason) {
+  const data = await authApiFetch(`/api/submissions/${encodeURIComponent(submissionId)}/reject`, {
+    method: "POST",
+    body: { reason: reason || "" },
+    requireAuth: true
   });
+  return data.submission;
 }
 
 // Request changes on a submission (team review)
-export async function requestChangesOnSubmission(submissionId, adminUid, comment) {
-  if (!(await isContentModerator(adminUid))) throw new Error("Unauthorized");
-  const reviewer = await getUserRecord(adminUid);
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "submissions", submissionId), {
-    status: "changes_requested",
-    reviewedBy: adminUid,
-    changesComment: comment,
-    reviewedAt: now
+export async function requestChangesOnSubmission(submissionId, _adminUid, comment) {
+  const data = await authApiFetch(`/api/submissions/${encodeURIComponent(submissionId)}/request-changes`, {
+    method: "POST",
+    body: { comment: comment || "" },
+    requireAuth: true
   });
-  await addDoc(collection(db, "review_comments"), {
-    submissionId,
-    text: comment,
-    authorUid: adminUid,
-    authorName: reviewer?.displayName || "Reviewer",
-    authorPhoto: reviewer?.photoURL || "",
-    type: "changes_requested",
-    createdAt: now
-  });
+  return data.submission;
 }
 
 // Get all submissions with optional status filter (for admin queue)
 export async function getAllSubmissions(statusFilter, maxResults = 100) {
   try {
-    let q;
-    if (statusFilter) {
-      q = query(collection(db, "submissions"), where("status", "==", statusFilter), orderBy("createdAt", "desc"), limit(maxResults));
-    } else {
-      q = query(collection(db, "submissions"), orderBy("createdAt", "desc"), limit(maxResults));
-    }
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const qs = new URLSearchParams();
+    if (statusFilter) qs.set("status", statusFilter);
+    qs.set("limit", String(maxResults || 100));
+    const data = await authApiFetch(`/api/submissions?${qs.toString()}`, { requireAuth: true });
+    return data.submissions || [];
   } catch (e) {
     console.error("Error getting submissions:", e);
     return [];
@@ -1274,10 +701,10 @@ export async function getAllSubmissions(statusFilter, maxResults = 100) {
 // Get a single submission by ID (for admin detail view)
 export async function getSubmission(submissionId) {
   try {
-    const snap = await getDoc(doc(db, "submissions", submissionId));
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() };
+    const data = await authApiFetch(`/api/submissions/${encodeURIComponent(submissionId)}`, { requireAuth: true });
+    return data.submission || null;
   } catch (e) {
+    if (e.status === 404) return null;
     console.error("Error getting submission:", e, "| ID:", submissionId);
     return null;
   }
@@ -1286,9 +713,8 @@ export async function getSubmission(submissionId) {
 // Get submissions for a specific user
 export async function getUserSubmissions(uid) {
   try {
-    const q = query(collection(db, "submissions"), where("userId", "==", uid), orderBy("createdAt", "desc"));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const data = await authApiFetch(`/api/users/${encodeURIComponent(uid)}/submissions`, { requireAuth: true });
+    return data.submissions || [];
   } catch (e) {
     console.error("Error getting user submissions:", e);
     return [];
@@ -1296,54 +722,31 @@ export async function getUserSubmissions(uid) {
 }
 
 // User updates their submission after changes were requested
-export async function updateSubmission(submissionId, uid, updatedData) {
-  const subRef = doc(db, "submissions", submissionId);
-  const subSnap = await getDoc(subRef);
-  if (!subSnap.exists()) throw new Error("Submission not found");
+export async function updateSubmission(submissionId, _uid, updatedData) {
+  const data = await authApiFetch(`/api/submissions/${encodeURIComponent(submissionId)}`, {
+    method: "PATCH",
+    body: updatedData,
+    requireAuth: true
+  });
+  return data.submission;
+}
 
-  const sub = subSnap.data();
-  if (sub.userId !== uid) throw new Error("Unauthorized: Not your submission");
-  if (!["changes_requested", "pending"].includes(sub.status)) {
-    throw new Error("Cannot update a submission that has been " + sub.status);
-  }
-
-  const allowed = [
-    "name", "logo", "category", "subcategory", "description", "fullDescription", "features",
-    "uses", "alternative", "download", "source", "website", "docs",
-    "maintainer", "developer", "developerUrl", "license", "version",
-    "fileSize", "tags", "screenshots", "installMethods", "systemRequirements",
-    "comparisonData", "platforms"
-  ];
-  const update = {};
-  allowed.forEach(k => { if (updatedData[k] !== undefined) update[k] = updatedData[k]; });
-  update.status = "pending";
-  update.updatedAt = new Date().toISOString();
-
-  await updateDoc(subRef, update);
-
-  // [OPT-10 FIX] Single getUserRecord call instead of two
-  const _u = await getUserRecord(uid);
-  await addDoc(collection(db, "review_comments"), {
-    submissionId,
-    text: "Resubmitted with updates",
-    authorUid: uid,
-    authorName: _u?.displayName || "User",
-    authorPhoto: _u?.photoURL || "",
-    type: "resubmission",
-    createdAt: update.updatedAt
+export async function deleteSubmission(submissionId) {
+  return await authApiFetch(`/api/submissions/${encodeURIComponent(submissionId)}`, {
+    method: "DELETE",
+    requireAuth: true
   });
 }
 
 // Get review comments for a submission
 export async function getSubmissionComments(submissionId) {
   try {
-    const q = query(
-      collection(db, "review_comments"),
-      where("submissionId", "==", submissionId),
-      orderBy("createdAt", "asc")
-    );
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const cleanId = String(submissionId || "").trim();
+    if (!cleanId) return [];
+    const data = await authApiFetch(`/api/submissions/${encodeURIComponent(cleanId)}/comments`, {
+      requireAuth: false
+    });
+    return data.comments || [];
   } catch (e) {
     console.error("Error getting submission comments:", e);
     return [];
@@ -1352,166 +755,146 @@ export async function getSubmissionComments(submissionId) {
 
 // Add a review comment on a submission
 export async function addSubmissionComment(submissionId, commentText, user) {
-  const now = new Date().toISOString();
-  const comment = {
-    submissionId,
-    text: commentText,
-    authorUid: user.uid,
-    authorName: user.displayName || "Anonymous",
-    authorPhoto: user.photoURL || "",
-    type: "comment",
-    createdAt: now
-  };
-  const ref = await addDoc(collection(db, "review_comments"), comment);
-  return { id: ref.id, ...comment };
+  const cleanId = String(submissionId || "").trim();
+  const data = await authApiFetch(`/api/submissions/${encodeURIComponent(cleanId)}/comments`, {
+    method: "POST",
+    body: {
+      text: commentText,
+      type: "comment",
+      authorName: user?.displayName || "Anonymous"
+    }
+  });
+  return data.comment;
+}
+
+export async function updateReviewComment(commentId, text) {
+  const data = await authApiFetch(`/api/comments/${encodeURIComponent(commentId)}`, {
+    method: "PATCH",
+    body: { text }
+  });
+  return data.comment;
+}
+
+export async function deleteReviewComment(commentId) {
+  return await authApiFetch(`/api/comments/${encodeURIComponent(commentId)}`, {
+    method: "DELETE"
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  FOLLOW SYSTEM — Collection: follows/{followerId_followeeId}
+//  FOLLOW SYSTEM — Supabase follows API (with Firebase UID alias resolution)
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export async function followUser(followerId, followeeId) {
+  if (!followerId || !followeeId) throw new Error("Follower and followee IDs are required");
   if (followerId === followeeId) throw new Error("Cannot follow yourself");
-  const followDocId = `${followerId}_${followeeId}`;
-  const ref = doc(db, "follows", followDocId);
-  const snap = await getDoc(ref);
-  if (snap.exists()) return false; // already following
-
-  await setDoc(ref, {
-    followerId,
-    followeeId,
-    createdAt: new Date().toISOString()
+  const data = await authApiFetch(`/api/users/${encodeURIComponent(followeeId)}/follow`, {
+    method: "POST"
   });
-
-  // [VULN-12N FIX] Removed client-side counter updates on user_records.
-  // Follower/following counts are derived from the follows collection
-  // via getFollowersCount() and getFollowingCount() queries.
-  return true;
+  return Boolean(data.created);
 }
 
 export async function unfollowUser(followerId, followeeId) {
-  const followDocId = `${followerId}_${followeeId}`;
-  const ref = doc(db, "follows", followDocId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) return false; // not following
-
-  await deleteDoc(ref);
-  // [VULN-12N FIX] Removed client-side counter updates on user_records.
-  // Follower/following counts are derived from the follows collection.
-  return true;
+  if (!followerId || !followeeId) return false;
+  const data = await authApiFetch(`/api/users/${encodeURIComponent(followeeId)}/follow`, {
+    method: "DELETE"
+  });
+  return Boolean(data.removed);
 }
 
 export async function isFollowing(followerId, followeeId) {
-  const ref = doc(db, "follows", `${followerId}_${followeeId}`);
-  const snap = await getDoc(ref);
-  return snap.exists();
+  if (!followerId || !followeeId) return false;
+  try {
+    const token = await getBearerToken();
+    if (!token) return false;
+    const data = await authApiFetch(`/api/users/${encodeURIComponent(followeeId)}/follow`, {
+      requireAuth: false
+    });
+    return Boolean(data.isFollowing);
+  } catch (_) {
+    return false;
+  }
 }
 
 export async function getFollowersCount(uid) {
-  const q = query(collection(db, "follows"), where("followeeId", "==", uid));
-  const snap = await getDocs(q);
-  return snap.size;
+  if (!uid) return 0;
+  try {
+    const data = await authApiFetch(`/api/users/${encodeURIComponent(uid)}/follow`, {
+      requireAuth: false
+    });
+    return Number(data.followersCount || 0);
+  } catch (_) {
+    return 0;
+  }
 }
 
 export async function getFollowingCount(uid) {
-  const q = query(collection(db, "follows"), where("followerId", "==", uid));
-  const snap = await getDocs(q);
-  return snap.size;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-//  WRITTEN REVIEWS — Collection: app_reviews/{id}
-// ═══════════════════════════════════════════════════════════════════════════════
-
-export async function addAppReview(appId, reviewData, user) {
-  // [VULN-E FIX] Use structural doc ID for uniqueness enforcement
-  const reviewId = `${user.uid}_${appId}`;
-  const ref = doc(db, "app_reviews", reviewId);
-  const existing = await getDoc(ref);
-  if (existing.exists()) throw new Error("You have already reviewed this app. Edit your existing review instead.");
-
-  const now = new Date().toISOString();
-  const review = {
-    appId,
-    rating: Math.min(5, Math.max(1, parseInt(reviewData.rating) || 5)),
-    title: (reviewData.title || "").slice(0, 120),
-    text: (reviewData.text || "").slice(0, 2000),
-    authorUid: user.uid,
-    authorName: user.displayName || "Anonymous",
-    authorPhoto: user.photoURL || "",
-    helpful: 0,
-    unhelpful: 0,
-    createdAt: now,
-    updatedAt: now
-  };
-  await setDoc(ref, review);
-  await incrementActivity(user.uid, "reviewsDone");
-
-  // Update average rating on the app document for fast card rendering
+  if (!uid) return 0;
   try {
-    const { avg, count } = await getAverageRating(appId);
-    await updateDoc(doc(db, "apps", appId), {
-      avgRating: Math.round(avg * 10) / 10,
-      reviewCount: count
+    const data = await authApiFetch(`/api/users/${encodeURIComponent(uid)}/follow`, {
+      requireAuth: false
     });
-  } catch (e) {
-    console.error("Error updating app avg rating:", e);
+    return Number(data.followingCount || 0);
+  } catch (_) {
+    return 0;
   }
-
-  return { id: reviewId, ...review };
 }
 
-export async function removeAppReview(reviewId, moderatorUid, reason = "") {
-  const moderator = await getUserRecord(moderatorUid);
-  if (!moderator || !isContentModeratorRole(moderator.role)) throw new Error("Unauthorized");
+// ═══════════════════════════════════════════════════════════════════════════════
+//  WRITTEN REVIEWS — Supabase app_reviews API
+// ═══════════════════════════════════════════════════════════════════════════════
 
-  const ref = doc(db, "app_reviews", reviewId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) throw new Error("Review not found");
-
-  const review = snap.data();
-  await updateDoc(ref, {
-    moderationRemoved: true,
-    moderationRemovedBy: moderatorUid,
-    moderationRemovedAt: new Date().toISOString(),
-    moderationReason: reason || ""
-  });
-  await deleteDoc(ref);
-
-  if (review.appId) {
-    try {
-      const { avg, count } = await getAverageRating(review.appId);
-      await updateDoc(doc(db, "apps", review.appId), {
-        avgRating: Math.round(avg * 10) / 10,
-        reviewCount: count
-      });
-    } catch (e) {
-      console.error("Error updating app avg rating after review removal:", e);
+export async function addAppReview(appId, reviewData, _user) {
+  const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/reviews`, {
+    method: "POST",
+    body: {
+      rating: reviewData?.rating,
+      title: reviewData?.title || "",
+      text: reviewData?.text || ""
     }
-  }
-
-  await logModerationAction({
-    type: "remove_review",
-    appId: review.appId || "",
-    appName: "",
-    adminUid: moderatorUid,
-    targetUid: review.authorUid || "",
-    reason: reason || ""
   });
+  clearAppsCache();
+  return data.review;
+}
+
+export async function updateAppReview(reviewId, reviewData) {
+  const data = await authApiFetch(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+    method: "PATCH",
+    body: {
+      rating: reviewData?.rating,
+      title: reviewData?.title,
+      text: reviewData?.text
+    }
+  });
+  clearAppsCache();
+  return data.review;
+}
+
+export async function deleteOwnAppReview(reviewId) {
+  const data = await authApiFetch(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+    method: "DELETE"
+  });
+  clearAppsCache();
+  return data;
+}
+
+export async function removeAppReview(reviewId, _moderatorUid, reason = "") {
+  await authApiFetch(`/api/reviews/${encodeURIComponent(reviewId)}/moderate`, {
+    method: "POST",
+    body: { reason: reason || "" }
+  });
+  clearAppsCache();
 }
 
 export async function getAppReviews(appId, sortBy = "latest") {
   try {
-    let q;
-    if (sortBy === "top") {
-      q = query(collection(db, "app_reviews"), where("appId", "==", appId), orderBy("rating", "desc"), limit(50));
-    } else if (sortBy === "helpful") {
-      q = query(collection(db, "app_reviews"), where("appId", "==", appId), orderBy("helpful", "desc"), limit(50));
-    } else {
-      q = query(collection(db, "app_reviews"), where("appId", "==", appId), orderBy("createdAt", "desc"), limit(50));
-    }
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const cleanId = String(appId || "").trim();
+    if (!cleanId) return [];
+    const data = await authApiFetch(
+      `/api/apps/${encodeURIComponent(cleanId)}/reviews?sortBy=${encodeURIComponent(sortBy || "latest")}`,
+      { requireAuth: false }
+    );
+    return data.reviews || [];
   } catch (e) {
     console.error("Error getting reviews:", e);
     return [];
@@ -1520,12 +903,13 @@ export async function getAppReviews(appId, sortBy = "latest") {
 
 export async function getAverageRating(appId) {
   try {
-    const q = query(collection(db, "app_reviews"), where("appId", "==", appId));
-    const snapshot = await getDocs(q);
-    if (snapshot.empty) return { avg: 0, count: 0 };
-    let total = 0;
-    snapshot.forEach(d => { total += d.data().rating || 0; });
-    return { avg: total / snapshot.size, count: snapshot.size };
+    const cleanId = String(appId || "").trim();
+    if (!cleanId) return { avg: 0, count: 0 };
+    const data = await authApiFetch(
+      `/api/apps/${encodeURIComponent(cleanId)}/reviews?sortBy=latest`,
+      { requireAuth: false }
+    );
+    return data.averageRating || { avg: 0, count: 0 };
   } catch (e) {
     console.error("Error getting average rating:", e);
     return { avg: 0, count: 0 };
@@ -1534,105 +918,81 @@ export async function getAverageRating(appId) {
 
 export async function markReviewHelpful(reviewId, helpful = true) {
   try {
-    const field = helpful ? "helpful" : "unhelpful";
-    await updateDoc(doc(db, "app_reviews", reviewId), { [field]: increment(1) });
+    return await toggleReviewVote(reviewId, getCurrentUser()?.uid, helpful ? "helpful" : "unhelpful");
   } catch (e) {
     console.error("Error marking review:", e);
+    return null;
   }
 }
 
 export async function getUserReviewForApp(appId, userId) {
+  if (!appId || !userId) return null;
   try {
-    const directSnap = await getDoc(doc(db, "app_reviews", `${userId}_${appId}`));
-    if (directSnap.exists()) return { id: directSnap.id, ...directSnap.data() };
-
-    const q = query(
-      collection(db, "app_reviews"),
-      where("appId", "==", appId),
-      where("authorUid", "==", userId)
-    );
-    const snapshot = await getDocs(q);
-    if (!snapshot.empty) return { id: snapshot.docs[0].id, ...snapshot.docs[0].data() };
-    return null;
+    const token = await getBearerToken();
+    if (!token) return null;
+    const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/reviews/mine`);
+    return data.review || null;
   } catch (e) {
     console.error("Error checking user review:", e);
     return null;
   }
 }
 
-export async function toggleReviewVote(reviewId, userId, voteType) {
-  const voteId = `${userId}_${reviewId}`;
-  const voteRef = doc(db, "review_votes", voteId);
-  const reviewRef = doc(db, "app_reviews", reviewId);
-  try {
-    const voteSnap = await getDoc(voteRef);
-    if (voteSnap.exists()) {
-      const existing = voteSnap.data().type;
-      if (existing === voteType) {
-        // Remove vote
-        await deleteDoc(voteRef);
-        const field = voteType === "helpful" ? "helpful" : "unhelpful";
-        await updateDoc(reviewRef, { [field]: increment(-1) });
-        return { action: "removed", type: voteType };
-      } else {
-        // Switch vote
-        await updateDoc(voteRef, { type: voteType, updatedAt: new Date().toISOString() });
-        const addField = voteType === "helpful" ? "helpful" : "unhelpful";
-        const removeField = existing === "helpful" ? "helpful" : "unhelpful";
-        await updateDoc(reviewRef, { [addField]: increment(1), [removeField]: increment(-1) });
-        return { action: "switched", type: voteType };
-      }
-    } else {
-      // New vote
-      await setDoc(voteRef, { reviewId, userId, type: voteType, createdAt: new Date().toISOString() });
-      const field = voteType === "helpful" ? "helpful" : "unhelpful";
-      await updateDoc(reviewRef, { [field]: increment(1) });
-      return { action: "added", type: voteType };
-    }
-  } catch (e) {
-    console.error("Error toggling review vote:", e);
-    throw e;
-  }
+export async function toggleReviewVote(reviewId, _userId, voteType) {
+  const data = await authApiFetch(`/api/reviews/${encodeURIComponent(reviewId)}/vote`, {
+    method: "POST",
+    body: { type: voteType }
+  });
+  return {
+    action: data.action,
+    type: data.action === "removed" ? voteType : data.type,
+    helpful: data.helpful,
+    unhelpful: data.unhelpful
+  };
 }
 
 export async function getUserReviewVote(reviewId, userId) {
+  if (!reviewId || !userId) return null;
   try {
-    const voteRef = doc(db, "review_votes", `${userId}_${reviewId}`);
-    const snap = await getDoc(voteRef);
-    return snap.exists() ? snap.data().type : null;
-  } catch (e) {
+    const token = await getBearerToken();
+    if (!token) return null;
+    const data = await authApiFetch(`/api/reviews/${encodeURIComponent(reviewId)}/vote`);
+    return data.type || null;
+  } catch (_) {
     return null;
   }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  BOOKMARKS — Collection: bookmarks/{userId_appId}
+//  BOOKMARKS — Supabase bookmarks API
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export async function toggleBookmark(userId, appId) {
-  const docId = `${userId}_${appId}`;
-  const ref = doc(db, "bookmarks", docId);
-  const snap = await getDoc(ref);
-  if (snap.exists()) {
-    await deleteDoc(ref);
-    return false; // removed
-  } else {
-    await setDoc(ref, { userId, appId, createdAt: new Date().toISOString() });
-    return true; // added
-  }
+export async function toggleBookmark(_userId, appId) {
+  const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/bookmark`, {
+    method: "POST"
+  });
+  return Boolean(data.bookmarked);
 }
 
 export async function isBookmarked(userId, appId) {
-  const ref = doc(db, "bookmarks", `${userId}_${appId}`);
-  const snap = await getDoc(ref);
-  return snap.exists();
+  if (!userId || !appId) return false;
+  try {
+    const token = await getBearerToken();
+    if (!token) return false;
+    const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/bookmark`);
+    return Boolean(data.bookmarked);
+  } catch (_) {
+    return false;
+  }
 }
 
 export async function getUserBookmarks(userId) {
+  if (!userId) return [];
   try {
-    const q = query(collection(db, "bookmarks"), where("userId", "==", userId), orderBy("createdAt", "desc"));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => d.data().appId);
+    const token = await getBearerToken();
+    if (!token) return [];
+    const data = await authApiFetch("/api/bookmarks");
+    return data.appIds || [];
   } catch (e) {
     console.error("Error getting bookmarks:", e);
     return [];
@@ -1643,15 +1003,14 @@ export async function getUserBookmarks(userId) {
 //  DOWNLOAD TRACKING — Collection: app_downloads/{id}
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export async function trackDownload(appId, userId) {
+export async function trackDownload(appId, _userId) {
+  if (!appId) return null;
   try {
-    await addDoc(collection(db, "app_downloads"), {
-      appId,
-      userId: userId || "anonymous",
-      timestamp: new Date().toISOString()
+    await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/downloads`, {
+      method: "POST",
+      body: {},
+      requireAuth: false
     });
-    const appRef = doc(db, "apps", appId);
-    await updateDoc(appRef, { downloads: increment(1) });
     return null;
   } catch (e) {
     console.error("Error tracking download:", e);
@@ -1660,67 +1019,38 @@ export async function trackDownload(appId, userId) {
 }
 
 export async function getWeeklyDownloads(appId) {
+  if (!appId) return 0;
   try {
-    const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const q = query(
-      collection(db, "app_downloads"),
-      where("appId", "==", appId),
-      where("timestamp", ">", oneWeekAgo)
-    );
-    const snap = await getDocs(q);
-    return snap.size;
-  } catch (e) {
+    const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/downloads/weekly`, {
+      requireAuth: false
+    });
+    return Number(data?.count || 0);
+  } catch (_) {
     return 0;
   }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  OPEN APP TRACKING — Collection: app_opens/{id}
+//  OPEN APP TRACKING — Supabase app_opens API
 // ═══════════════════════════════════════════════════════════════════════════════
 
-// Per-session throttle map for anonymous open tracking
 const _anonOpenThrottle = new Map();
 
 export async function trackOpen(appId, userId) {
+  if (!appId) return null;
   try {
-    // Session-based throttle for anonymous users (no Firestore query needed)
     if (!userId) {
       const key = `open_${appId}`;
       const last = _anonOpenThrottle.get(key);
-      if (last && Date.now() - last < 3600000) {
-        return null;
-      }
+      if (last && Date.now() - last < 3600000) return null;
       _anonOpenThrottle.set(key, Date.now());
     }
 
-    // Throttle: 1 open per user per app per hour (authenticated)
-    if (userId) {
-      try {
-        const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-        const opensRef = collection(db, "app_opens");
-        const q = query(
-          opensRef,
-          where("appId", "==", appId),
-          where("userId", "==", userId),
-          where("timestamp", ">", oneHourAgo),
-          limit(1)
-        );
-        const existing = await getDocs(q);
-        if (!existing.empty) {
-          return null;
-        }
-      } catch (throttleErr) {
-        console.warn("Open throttle check failed, allowing increment:", throttleErr);
-      }
-    }
-
-    await addDoc(collection(db, "app_opens"), {
-      appId,
-      userId: userId || "anonymous",
-      timestamp: new Date().toISOString()
+    await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/opens`, {
+      method: "POST",
+      body: {},
+      requireAuth: false
     });
-    const appRef = doc(db, "apps", appId);
-    await updateDoc(appRef, { opens: increment(1) });
     return null;
   } catch (e) {
     console.error("Error tracking open:", e);
@@ -1733,23 +1063,15 @@ export async function trackOpen(appId, userId) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export async function submitOwnershipClaim(appId, user) {
-  // [VULN-F FIX] Use structural doc ID to prevent race condition duplicates
-  const claimId = `${user.uid}_${appId}`;
-  const ref = doc(db, "ownership_claims", claimId);
-  const snap = await getDoc(ref);
-  if (snap.exists()) throw new Error("You already have a pending claim for this app.");
-
-  const now = new Date().toISOString();
-  await setDoc(ref, {
-    appId,
-    claimantUid: user.uid,
-    claimantName: user.displayName || "Anonymous",
-    claimantEmail: user.email || "",
-    claimantPhoto: user.photoURL || "",
-    status: "pending",
-    createdAt: now,
-    updatedAt: now
+  const data = await authApiFetch("/api/ownership-claims", {
+    method: "POST",
+    body: {
+      appId,
+      evidence: user?.evidence || {}
+    },
+    requireAuth: true
   });
+  return data.claim;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1924,9 +1246,8 @@ const ADMIN_PERMISSIONS = {
  */
 export async function getTeamMembers() {
   try {
-    const q1 = query(collection(db, "user_records"), where("role", "in", ["admin", "openlib-team"]));
-    const snap = await getDocs(q1);
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const data = await authApiFetch("/api/admin/team", { requireAuth: false });
+    return data.members || [];
   } catch (e) {
     console.error("Error getting team members:", e);
     return [];
@@ -1938,17 +1259,8 @@ export async function getTeamMembers() {
  */
 export async function getOpenLibConfig() {
   try {
-    const snap = await getDoc(doc(db, "openlib_config", "profile"));
-    if (snap.exists()) return snap.data();
-    // Return defaults if not yet configured
-    return {
-      displayName: "OpenLib",
-      bio: "A curated open-source app library. Discover, rate, and explore the best free and open-source software alternatives.",
-      website: "https://www.openlib.online",
-      github: "https://github.com/AHS-Mobile-Labs/OpenLib",
-      avatarText: "OL",
-      established: "2024"
-    };
+    const data = await authApiFetch("/api/openlib-config", { requireAuth: false });
+    return data.profile || null;
   } catch (e) {
     console.error("Error getting OpenLib config:", e);
     return null;
@@ -1958,16 +1270,13 @@ export async function getOpenLibConfig() {
 /**
  * Update OpenLib account config (OpenLib team/admin only).
  */
-export async function updateOpenLibConfig(data, adminUid) {
-  if (!(await isAdminOrTeam(adminUid))) throw new Error("Unauthorized");
-  const admin = await getUserRecord(adminUid);
-  if (!isTeamRole(admin?.role)) throw new Error("Only OpenLib team members can update the OpenLib profile");
-  const allowed = ["displayName", "bio", "website", "github", "avatarText", "established"];
-  const update = {};
-  allowed.forEach(k => { if (data[k] !== undefined) update[k] = data[k]; });
-  update.updatedAt = new Date().toISOString();
-  update.updatedBy = adminUid;
-  await setDoc(doc(db, "openlib_config", "profile"), update, { merge: true });
+export async function updateOpenLibConfig(data, _adminUid) {
+  const res = await authApiFetch("/api/openlib-config", {
+    method: "PATCH",
+    body: data,
+    requireAuth: true
+  });
+  return res.profile;
 }
 
 /**
@@ -1975,18 +1284,13 @@ export async function updateOpenLibConfig(data, adminUid) {
  * Admin role always returns full permissions.
  */
 export async function getTeamMemberPermissions(uid) {
-  const user = await getUserRecord(uid);
-  if (!user) return null;
-  if (user.role === "admin") return { ...ADMIN_PERMISSIONS };
-  if (user.role !== "openlib-team") return null;
-
   try {
-    const snap = await getDoc(doc(db, "openlib_config", `permissions_${uid}`));
-    if (snap.exists()) return { ...DEFAULT_TEAM_PERMISSIONS, ...snap.data() };
-    return { ...DEFAULT_TEAM_PERMISSIONS };
-  } catch (e) {
-    console.error("Error getting team permissions:", e);
-    return { ...DEFAULT_TEAM_PERMISSIONS };
+    const data = await authApiFetch(`/api/admin/team/${encodeURIComponent(uid)}/permissions`, {
+      requireAuth: true
+    });
+    return data.permissions || null;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -1994,92 +1298,35 @@ export async function getTeamMemberPermissions(uid) {
  * Update permissions for a team member (admin-only).
  * Cannot modify admin permissions — they always have full access.
  */
-export async function updateTeamMemberPermissions(targetUid, permissions, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || admin.role !== "admin") throw new Error("Only admins can set team permissions");
-
-  const target = await getUserRecord(targetUid);
-  if (!target) throw new Error("User not found");
-  if (target.role === "admin") throw new Error("Cannot restrict admin permissions");
-  if (target.role !== "openlib-team") throw new Error("User is not a team member");
-
-  const validKeys = Object.keys(DEFAULT_TEAM_PERMISSIONS);
-  const sanitized = {};
-  validKeys.forEach(k => {
-    if (permissions[k] !== undefined) sanitized[k] = !!permissions[k];
+export async function updateTeamMemberPermissions(targetUid, permissions, _adminUid) {
+  const data = await authApiFetch(`/api/admin/team/${encodeURIComponent(targetUid)}/permissions`, {
+    method: "PATCH",
+    body: permissions,
+    requireAuth: true
   });
-  sanitized.updatedAt = new Date().toISOString();
-  sanitized.updatedBy = adminUid;
-
-  await setDoc(doc(db, "openlib_config", `permissions_${targetUid}`), sanitized, { merge: true });
+  return data.permissions;
 }
 
 /**
  * Add a user as a team member (admin-only).
  * Sets their role to "openlib-team" and creates default permissions.
  */
-export async function addTeamMember(targetUid, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || admin.role !== "admin") throw new Error("Only admins can add team members");
-
-  const target = await getUserRecord(targetUid);
-  if (!target) throw new Error("User not found");
-  if (["admin", "openlib-team"].includes(target.role)) throw new Error("User is already a team member");
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "user_records", targetUid), {
-    role: "openlib-team",
-    lastRoleChangeAt: now,
-    updatedAt: now
-  });
-
-  await logRoleChange({
-    uid: targetUid,
-    actorUid: adminUid,
-    fromRole: target.role || "user",
-    toRole: "openlib-team",
-    reason: "Manual OpenLib Team assignment",
-    automatic: false
-  });
-
-  await setDoc(doc(db, "openlib_config", `permissions_${targetUid}`), {
-    ...DEFAULT_TEAM_PERMISSIONS,
-    addedBy: adminUid,
-    addedAt: now
+export async function addTeamMember(targetUid, _adminUid) {
+  return await authApiFetch(`/api/admin/team/${encodeURIComponent(targetUid)}`, {
+    method: "POST",
+    body: {},
+    requireAuth: true
   });
 }
 
 /**
  * Remove a team member (admin-only). Reverts role to "user".
  */
-export async function removeTeamMember(targetUid, adminUid) {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || admin.role !== "admin") throw new Error("Only admins can remove team members");
-
-  const target = await getUserRecord(targetUid);
-  if (!target) throw new Error("User not found");
-  if (target.role === "admin") throw new Error("Cannot remove an admin from the team");
-
-  const now = new Date().toISOString();
-  await updateDoc(doc(db, "user_records", targetUid), {
-    role: "user",
-    lastRoleChangeAt: now,
-    updatedAt: now
+export async function removeTeamMember(targetUid, _adminUid) {
+  return await authApiFetch(`/api/admin/team/${encodeURIComponent(targetUid)}`, {
+    method: "DELETE",
+    requireAuth: true
   });
-
-  await logRoleChange({
-    uid: targetUid,
-    actorUid: adminUid,
-    fromRole: target.role || "user",
-    toRole: "user",
-    reason: "Manual OpenLib Team removal",
-    automatic: false
-  });
-
-  // Clean up permissions doc
-  try {
-    await deleteDoc(doc(db, "openlib_config", `permissions_${targetUid}`));
-  } catch (e) { /* ignore if doesn't exist */ }
 }
 
 /**
@@ -2087,19 +1334,7 @@ export async function removeTeamMember(targetUid, adminUid) {
  */
 export async function getTeamStats() {
   try {
-    const members = await getTeamMembers();
-    const [totalAppsSnap, officialAppsSnap] = await Promise.all([
-      getCountFromServer(collection(db, "apps")),
-      getCountFromServer(query(collection(db, "apps"), where("addedBy.type", "==", "openlib-team")))
-    ]);
-
-    return {
-      memberCount: members.length,
-      adminCount: members.filter(m => m.role === "admin").length,
-      teamCount: members.filter(m => m.role === "openlib-team").length,
-      appsCurated: officialAppsSnap.data().count,
-      totalApps: totalAppsSnap.data().count
-    };
+    return await authApiFetch("/api/admin/team/stats", { requireAuth: false });
   } catch (e) {
     console.error("Error getting team stats:", e);
     return { memberCount: 0, adminCount: 0, teamCount: 0, appsCurated: 0, totalApps: 0 };
@@ -2114,266 +1349,139 @@ export async function getTeamStats() {
  * Fetch all reports, ordered newest first.
  */
 export async function getAllReports(maxResults = 100) {
-  const snap = await getDocs(query(collection(db, "reports"), orderBy("timestamp", "desc"), limit(maxResults)));
-  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const data = await authApiFetch(`/api/reports?limit=${encodeURIComponent(maxResults)}`, { requireAuth: true });
+  return data.reports || [];
 }
 
 /**
  * Get a single report by ID.
  */
 export async function getReport(reportId) {
-  const snap = await getDoc(doc(db, "reports", reportId));
-  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  try {
+    const data = await authApiFetch(`/api/reports/${encodeURIComponent(reportId)}`, { requireAuth: true });
+    return data.report || null;
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
 }
 
 /**
- * Update report status & add admin notes (admin-only).
+ * Update report status & add admin notes (moderator/admin-only).
  */
-export async function updateReportStatus(reportId, status, adminUid, notes) {
-  if (!(await isContentModerator(adminUid))) throw new Error("Unauthorized");
-  const validStatuses = ["pending", "under_review", "resolved", "rejected"];
-  if (!validStatuses.includes(status)) throw new Error("Invalid status");
-
-  await updateDoc(doc(db, "reports", reportId), {
-    status,
-    resolvedBy: adminUid,
-    resolvedAt: new Date().toISOString(),
-    adminNotes: notes || ""
+export async function updateReportStatus(reportId, status, _adminUid, notes) {
+  const data = await authApiFetch(`/api/reports/${encodeURIComponent(reportId)}`, {
+    method: "PATCH",
+    body: { status, notes: notes || "" },
+    requireAuth: true
   });
+  return data.report;
 }
 
 /**
  * Log a moderation action for audit trail.
  */
 export async function logModerationAction(action) {
-  await addDoc(collection(db, "moderation_log"), {
-    ...action,
-    timestamp: new Date().toISOString()
+  const data = await authApiFetch("/api/moderation/logs", {
+    method: "POST",
+    body: action,
+    requireAuth: true
   });
+  return data.log;
 }
 
 /**
  * Get moderation log entries, optionally filtered by appId.
  */
 export async function getModerationLog(appId, maxResults = 100) {
-  let q;
-  if (appId) {
-    q = query(collection(db, "moderation_log"), where("appId", "==", appId), orderBy("timestamp", "desc"), limit(maxResults));
-  } else {
-    q = query(collection(db, "moderation_log"), orderBy("timestamp", "desc"), limit(maxResults));
-  }
-  const snap = await getDocs(q);
-  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const qs = new URLSearchParams({ limit: String(maxResults || 100) });
+  if (appId) qs.set("appId", appId);
+  const data = await authApiFetch(`/api/moderation/logs?${qs.toString()}`, { requireAuth: true });
+  return data.logs || [];
 }
 
 /**
  * Set an app's moderation status (active, restricted, removed).
  * Logs the action for transparency.
  */
-export async function setAppModerationStatus(appId, moderationStatus, adminUid, reason, opts = {}) {
-  if (!(await isContentModerator(adminUid))) throw new Error("Unauthorized");
-  const validStatuses = ["active", "restricted", "removed"];
-  if (!validStatuses.includes(moderationStatus)) throw new Error("Invalid moderation status");
-
-  const appRef = doc(db, "apps", appId);
-  const appSnap = await getDoc(appRef);
-  if (!appSnap.exists()) throw new Error("App not found");
-
-  const updateData = {
-    moderationStatus,
-    moderatedBy: adminUid,
-    moderatedAt: new Date().toISOString(),
-    moderationReason: reason || ""
-  };
-
-  // Timed suspension — store restore timestamp
-  if (opts.suspendUntil) {
-    updateData.suspendUntil = opts.suspendUntil;
-  } else {
-    updateData.suspendUntil = null;
-  }
-
-  await updateDoc(appRef, updateData);
-
-  // Log the action
-  await logModerationAction({
-    type: moderationStatus === "active" ? "restore" : moderationStatus === "restricted" ? "restrict" : "remove",
-    appId,
-    appName: appSnap.data().name || appId,
-    adminUid,
-    reason: reason || "",
-    suspendUntil: opts.suspendUntil || null
+export async function setAppModerationStatus(appId, moderationStatus, _adminUid, reason, opts = {}) {
+  const data = await authApiFetch(`/api/apps/${encodeURIComponent(appId)}/moderation`, {
+    method: "POST",
+    body: {
+      moderationStatus,
+      reason: reason || "",
+      suspendUntil: opts.suspendUntil || null
+    },
+    requireAuth: true
   });
+  clearAppsCache();
+  return data;
 }
 
 /**
  * Check all apps for expired suspensions and restore them.
  * Called on admin dashboard load.
  */
-export async function restoreExpiredSuspensions(adminUid) {
-  if (!(await isContentModerator(adminUid))) return [];
-  const now = new Date().toISOString();
-  const q = query(
-    collection(db, "apps"),
-    where("moderationStatus", "==", "restricted"),
-  );
-  const snap = await getDocs(q);
-  const restored = [];
-  for (const d of snap.docs) {
-    const data = d.data();
-    if (data.suspendUntil && data.suspendUntil <= now) {
-      await updateDoc(doc(db, "apps", d.id), {
-        moderationStatus: "active",
-        suspendUntil: null,
-        moderatedAt: new Date().toISOString(),
-        moderationReason: "Auto-restored after suspension expired"
-      });
-      await logModerationAction({
-        type: "auto_restore",
-        appId: d.id,
-        appName: data.name || d.id,
-        adminUid: "system",
-        reason: "Suspension period expired"
-      });
-      restored.push(d.id);
-    }
+export async function restoreExpiredSuspensions(_adminUid) {
+  const data = await authApiFetch("/api/moderation/restore-expired", {
+    method: "POST",
+    body: {},
+    requireAuth: true
+  });
+  if (Array.isArray(data?.restored) && data.restored.length > 0) {
+    clearAppsCache();
   }
-  return restored;
+  return data.restored || [];
 }
 
 /**
  * Get report statistics.
  */
 export async function getReportStats() {
-  const [totalSnap, pendingSnap, underReviewSnap, resolvedSnap, rejectedSnap] = await Promise.all([
-    getCountFromServer(collection(db, "reports")),
-    getCountFromServer(query(collection(db, "reports"), where("status", "==", "pending"))),
-    getCountFromServer(query(collection(db, "reports"), where("status", "==", "under_review"))),
-    getCountFromServer(query(collection(db, "reports"), where("status", "==", "resolved"))),
-    getCountFromServer(query(collection(db, "reports"), where("status", "==", "rejected")))
-  ]);
-  return {
-    total: totalSnap.data().count,
-    pending: pendingSnap.data().count,
-    underReview: underReviewSnap.data().count,
-    resolved: resolvedSnap.data().count,
-    rejected: rejectedSnap.data().count
-  };
+  return await authApiFetch("/api/reports/stats", { requireAuth: true });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  ROLE APPLICATIONS — Maintainer / OpenLib Team requests
 // ═══════════════════════════════════════════════════════════════════════════════
 
-const ROLE_APPLICATION_TARGETS = ["maintainer", "openlib-team"];
-
-export async function submitRoleApplication(uid, targetRole, message = "") {
-  if (!ROLE_APPLICATION_TARGETS.includes(targetRole)) throw new Error("Invalid role application target");
-
-  const user = await getUserRecord(uid);
-  if (!user) throw new Error("User profile not found");
-  if (targetRole === "maintainer" && isContentModeratorRole(user.role)) {
-    throw new Error("You already have maintainer-level access");
-  }
-  if (targetRole === "openlib-team" && isTeamRole(user.role)) {
-    throw new Error("You are already on the OpenLib team");
-  }
-
-  const pendingSnap = await getDocs(query(
-    collection(db, "role_applications"),
-    where("uid", "==", uid),
-    limit(25)
-  ));
-  const hasPendingApplication = pendingSnap.docs.some(d => {
-    const app = d.data();
-    return app.targetRole === targetRole && app.status === "pending";
+export async function submitRoleApplication(_uid, targetRole, message = "") {
+  const data = await authApiFetch("/api/role-applications", {
+    method: "POST",
+    body: { targetRole, message },
+    requireAuth: true
   });
-  if (hasPendingApplication) throw new Error("You already have a pending application for this role");
-
-  const now = new Date().toISOString();
-  const application = {
-    uid,
-    targetRole,
-    status: "pending",
-    message: String(message || "").trim().slice(0, 2000),
-    displayName: user.displayName || "",
-    email: user.email || "",
-    currentRole: user.role || "user",
-    reputationScore: reputationScore(user),
-    approvedAppSubmissions: approvedSubmissionCount(user),
-    moderationActions: moderationActionCount(user),
-    createdAt: now,
-    updatedAt: now
-  };
-
-  const ref = await addDoc(collection(db, "role_applications"), application);
-  return { id: ref.id, ...application };
+  return data.application;
 }
 
-export async function getUserRoleApplications(uid, maxResults = 20) {
-  const snap = await getDocs(query(
-    collection(db, "role_applications"),
-    where("uid", "==", uid),
-    limit(maxResults)
-  ));
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+export async function getUserRoleApplications(_uid, maxResults = 20) {
+  const data = await authApiFetch(`/api/role-applications?mine=true&limit=${encodeURIComponent(maxResults)}`, {
+    requireAuth: true
+  });
+  return data.applications || [];
 }
 
 export async function getAllRoleApplications(statusFilter = "pending", maxResults = 100) {
-  let q;
-  if (statusFilter) {
-    q = query(
-      collection(db, "role_applications"),
-      where("status", "==", statusFilter),
-      limit(maxResults)
-    );
-  } else {
-    q = query(collection(db, "role_applications"), orderBy("createdAt", "desc"), limit(maxResults));
-  }
-  const snap = await getDocs(q);
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  const qs = new URLSearchParams({ limit: String(maxResults || 100) });
+  if (statusFilter) qs.set("status", statusFilter);
+  const data = await authApiFetch(`/api/role-applications?${qs.toString()}`, { requireAuth: true });
+  return data.applications || [];
 }
 
-export async function approveRoleApplication(applicationId, adminUid, notes = "") {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || !isAdminRole(admin.role)) throw new Error("Only admins can approve role applications");
-
-  const ref = doc(db, "role_applications", applicationId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) throw new Error("Application not found");
-
-  const application = snap.data();
-  if (application.status !== "pending") throw new Error("Application is already reviewed");
-  if (!ROLE_APPLICATION_TARGETS.includes(application.targetRole)) throw new Error("Invalid application target");
-
-  if (application.targetRole === "maintainer") {
-    await updateUserRole(application.uid, "maintainer", adminUid);
-  } else {
-    await addTeamMember(application.uid, adminUid);
-  }
-
-  await updateDoc(ref, {
-    status: "approved",
-    reviewedBy: adminUid,
-    reviewedAt: new Date().toISOString(),
-    adminNotes: String(notes || "").slice(0, 1000),
-    updatedAt: new Date().toISOString()
+export async function approveRoleApplication(applicationId, _adminUid, notes = "") {
+  const data = await authApiFetch(`/api/role-applications/${encodeURIComponent(applicationId)}/approve`, {
+    method: "POST",
+    body: { notes: notes || "" },
+    requireAuth: true
   });
+  return data.application;
 }
 
-export async function rejectRoleApplication(applicationId, adminUid, notes = "") {
-  const admin = await getUserRecord(adminUid);
-  if (!admin || !isAdminRole(admin.role)) throw new Error("Only admins can reject role applications");
-
-  await updateDoc(doc(db, "role_applications", applicationId), {
-    status: "rejected",
-    reviewedBy: adminUid,
-    reviewedAt: new Date().toISOString(),
-    adminNotes: String(notes || "").slice(0, 1000),
-    updatedAt: new Date().toISOString()
+export async function rejectRoleApplication(applicationId, _adminUid, notes = "") {
+  const data = await authApiFetch(`/api/role-applications/${encodeURIComponent(applicationId)}/reject`, {
+    method: "POST",
+    body: { notes: notes || "" },
+    requireAuth: true
   });
+  return data.application;
 }

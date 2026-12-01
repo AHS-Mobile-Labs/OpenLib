@@ -1,0 +1,17 @@
+{
+  "generatedAt": "2026-11-30T23:24:00.000Z",
+  "purpose": "Quarantine registry for corrupt or disguised files discovered in the 356-file Firebase Storage backup. Original backup file is preserved untouched to maintain backup integrity checksums, and must NEVER be uploaded to Cloudflare R2 or served as active app media.",
+  "items": [
+    {
+      "objectName": "logos/olive_1793646531586.png",
+      "originalStoragePath": "gs://openlib-f7bf1.firebasestorage.app/logos/olive_1793646531586.png",
+      "localBackupPath": "/home/Linox/OpenLib-Migration-Backup/storage/logos/olive_1793646531586.png",
+      "declaredMime": "image/png",
+      "detectedSignature": "text/html",
+      "byteSize": 1031,
+      "sha256": "e956e501045ad07ae52456dd1f8250879f03e76ae0f5af4b8445260df939282e",
+      "action": "quarantined",
+      "reason": "HTML document disguised with .png extension and image/png MIME type"
+    }
+  ]
+}

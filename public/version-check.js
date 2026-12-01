@@ -1,10 +1,5 @@
 // ── Version Update Detection ─────────────────────────────────────────────────
-// Fully automatic: a predeploy hook stamps DEPLOY_TIMESTAMP on every
-// `firebase deploy`. Clients compare this build against static deploy metadata,
-// while admins also sync Firestore for older deployed clients.
-
-import { doc, getDoc, getDocFromServer, setDoc } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
-import { db } from './firebase-config.js?v=1795721619';
+// Fully automatic: clients compare this build against /version.json and /version-check.js.
 
 // ── Auto-stamped by predeploy hook — DO NOT EDIT MANUALLY ────────────────────
 const DEPLOY_TIMESTAMP = 1795721619;
@@ -103,19 +98,12 @@ export async function syncCurrentVersion({ force = false } = {}) {
     at: Date.now()
   }));
 
+  // Supabase backend serves deploy version metadata directly from /version.json
   try {
-    await setDoc(doc(db, "config", "app_version"), {
-      deployTimestamp: DEPLOY_TIMESTAMP,
-      updatedAt: new Date().toISOString()
-    });
-    setStored(localStorage, LS_SYNCED_KEY, String(DEPLOY_TIMESTAMP));
-    return true;
-  } catch (_) {
-    // Not admin or auth not ready — silently ignore, Firestore rules will reject
-    return false;
-  } finally {
-    syncInFlight = false;
-  }
+    await fetch("/api/public-config", { cache: "no-store", credentials: "same-origin" });
+  } catch (_) {}
+  syncInFlight = false;
+  return false;
 }
 
 async function fetchLatestDeployTimestamp() {
@@ -154,18 +142,7 @@ async function fetchStampedScriptDeployTimestamp() {
 }
 
 async function fetchFirestoreDeployTimestamp() {
-  try {
-    const ref = doc(db, "config", "app_version");
-    let snap;
-    try {
-      snap = await getDocFromServer(ref);
-    } catch (_) {
-      snap = await getDoc(ref);
-    }
-    return snap.exists() ? readTimestamp(snap.data().deployTimestamp) : 0;
-  } catch (_) {
-    return 0;
-  }
+  return 0;
 }
 
 function showUpdateBanner(remoteTs) {

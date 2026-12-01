@@ -14,6 +14,8 @@ firebase-debug.log
 firebase-debug.*.log
 .firebaserc
 public/firebase-config.js
+public/firebase-config.rollback.js
+public/firebase-db.rollback.js
 .seo-gsc-history.json
 
 # OS files
@@ -36,3 +38,12 @@ npm-debug.log*
 dist/
 build/
 functions/spa.html
+
+# Migration backups & sensitive exports (never commit)
+OpenLib-Migration-Backup/
+*-Migration-Backup*/
+authentication-users.json
+*.backup.json
+migration/output/
+.env.migration
+.env.supabase

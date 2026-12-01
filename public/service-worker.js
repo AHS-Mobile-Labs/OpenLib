@@ -86,6 +86,8 @@ self.addEventListener("fetch", event => {
 
 function shouldBypassCache(request, url) {
   if (request.cache === "no-store" || request.cache === "reload") return true;
+  if (url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/media/file/")) return true;
+  if (url.pathname === "/auth/callback") return true;
   if (url.pathname === "/version.json" || url.pathname === "/service-worker.js") return true;
   if (url.pathname === "/version-check.js" && !url.searchParams.has("v")) return true;
   return false;

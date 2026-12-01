@@ -6,6 +6,17 @@
     "seo:sitemap": "node scripts/bump-sitemap.js",
     "seo:audit": "node scripts/seo-audit.js",
     "seo:audit:live": "node scripts/seo-audit.js --live",
-    "seo:gsc": "node scripts/search-console-monitor.js"
+    "seo:gsc": "node scripts/search-console-monitor.js",
+    "dev:server": "node server/index.js",
+    "test:migration": "node --test migration/tests/run-tests.js migration/tests/auth-migration.test.js",
+    "test:phase16": "node --test tests/*.test.js tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "supabase": "^3.4.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1181.0",
+    "@supabase/supabase-js": "^2.120.0",
+    "sharp": "^0.35.6"
   }
 }
