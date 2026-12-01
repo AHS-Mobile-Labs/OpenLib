@@ -1,0 +1,199 @@
+import { initSupabaseClient } from "/supabase-client.js";
+
+const POST_LOGIN_PATH_KEY = "openlib_post_login_path";
+const LOGO_TYPES = new Set(["jpg", "jpeg", "png", "webp", "avif", "ico", "svg"]);
+
+let _currentSession = null;
+let _currentUser = null;
+let _authSubscription = null;
+const _authListeners = new Set();
+
+function normalizeUser(supaUser) {
+  if (!supaUser || !supaUser.id) return null;
+  return {
+    id: supaUser.id,
+    uid: supaUser.id,
+    email: supaUser.email || "",
+    emailVerified: Boolean(supaUser.email_confirmed_at),
+    displayName: supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || supaUser.email || "User",
+    photoURL: supaUser.user_metadata?.avatar_url || supaUser.user_metadata?.picture || ""
+  };
+}
+
+function setSessionState(session) {
+  if (session?.expires_at && session.expires_at * 1000 <= Date.now()) {
+    _currentSession = null;
+    _currentUser = null;
+    return null;
+  }
+  _currentSession = session || null;
+  _currentUser = normalizeUser(session?.user || null);
+  return _currentUser;
+}
+
+function notifyAuthListeners(user) {
+  for (const cb of _authListeners) {
+    try { cb(user); } catch (_) {}
+  }
+}
+
+function buildRedirectUrl() {
+  const currentPath = window.location.pathname + window.location.search + window.location.hash;
+  if (!currentPath.startsWith("/auth/callback")) {
+    try { sessionStorage.setItem(POST_LOGIN_PATH_KEY, currentPath || "/"); } catch (_) {}
+  }
+  return `${window.location.origin}/auth/callback`;
+}
+
+function consumePostLoginPath() {
+  try {
+    const next = sessionStorage.getItem(POST_LOGIN_PATH_KEY);
+    sessionStorage.removeItem(POST_LOGIN_PATH_KEY);
+    if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/auth/callback")) {
+      return next;
+    }
+  } catch (_) {}
+  return "/";
+}
+
+export async function completeRedirectSignIn() {
+  const url = new URL(window.location.href);
+  const errorCode = url.searchParams.get("error");
+  const errorDesc = url.searchParams.get("error_description");
+  const isCallbackPath = url.pathname === "/auth/callback";
+  const hasCode = url.searchParams.has("code");
+
+  if (errorCode || errorDesc) {
+    if (isCallbackPath) {
+      window.history.replaceState(null, "", consumePostLoginPath());
+    } else {
+      url.searchParams.delete("error");
+      url.searchParams.delete("error_description");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    throw new Error(errorDesc || errorCode || "OAuth sign-in failed");
+  }
+
+  const client = await initSupabaseClient();
+  const { data, error } = await client.auth.getSession();
+  if (isCallbackPath || hasCode) {
+    window.history.replaceState(null, "", consumePostLoginPath());
+  }
+  if (error) throw new Error(error.message || "Failed to restore OAuth session");
+  return setSessionState(data?.session || null);
+}
+
+export async function signInWithGoogle() {
+  const client = await initSupabaseClient();
+  const { error } = await client.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: buildRedirectUrl(),
+      queryParams: { prompt: "select_account" }
+    }
+  });
+  if (error) throw new Error(error.message || "Google sign-in failed");
+}
+
+export async function signOutUser() {
+  try {
+    const client = await initSupabaseClient();
+    const { error } = await client.auth.signOut();
+    if (error) throw error;
+  } finally {
+    setSessionState(null);
+    notifyAuthListeners(null);
+  }
+}
+
+export function getAccessToken() {
+  if (!_currentSession) return null;
+  if (_currentSession.expires_at && _currentSession.expires_at * 1000 <= Date.now()) {
+    setSessionState(null);
+    return null;
+  }
+  return _currentSession.access_token || null;
+}
+
+export async function refreshAccessToken() {
+  const client = await initSupabaseClient();
+  const { data, error } = await client.auth.getSession();
+  if (error || !data?.session) {
+    setSessionState(null);
+    return null;
+  }
+  setSessionState(data.session);
+  return data.session.access_token || null;
+}
+
+export function onUserAuthStateChanged(callback) {
+  if (typeof callback !== "function") return () => {};
+  _authListeners.add(callback);
+
+  initSupabaseClient()
+    .then(async (client) => {
+      if (!_authSubscription) {
+        const { data } = client.auth.onAuthStateChange((event, session) => {
+          if (event === "SIGNED_OUT") {
+            setSessionState(null);
+            notifyAuthListeners(null);
+            return;
+          }
+          notifyAuthListeners(setSessionState(session));
+        });
+        _authSubscription = data?.subscription || null;
+        return;
+      }
+      const { data } = await client.auth.getSession();
+      callback(setSessionState(data?.session || null));
+    })
+    .catch(() => {
+      callback(null);
+    });
+
+  return () => _authListeners.delete(callback);
+}
+
+async function uploadMedia(file, { category, appName = "" }) {
+  const token = getAccessToken() || (await refreshAccessToken().catch(() => null));
+  if (!token) throw new Error("Authentication required to upload media");
+
+  const qs = new URLSearchParams({ category });
+  if (appName) qs.set("appName", appName);
+
+  const res = await fetch(`/api/media/upload?${qs.toString()}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": file.type || "application/octet-stream",
+      "X-OpenLib-Filename": encodeURIComponent(file.name || "upload.bin")
+    },
+    credentials: "same-origin",
+    body: file
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Media upload failed (${res.status})`);
+  return data.asset.publicUrl;
+}
+
+export async function uploadLogoToStorage(file, appName) {
+  const ext = String(file?.name || "").split(".").pop().toLowerCase();
+  if (!LOGO_TYPES.has(ext)) throw new Error("Invalid logo file type. Use JPG, PNG, WebP, AVIF, ICO, or SVG.");
+  if (file.size > 2 * 1024 * 1024) throw new Error("Logo file too large (max 2 MB).");
+  if (ext === "svg") {
+    const svgText = await file.text();
+    if (/<script\b|<foreignObject\b|<iframe\b|<embed\b|<object\b|\son[a-z]+\s*=|javascript:|vbscript:|data:text\/html/i.test(svgText)) {
+      throw new Error("SVG logo contains active content.");
+    }
+  }
+  return uploadMedia(file, { category: "app_logo", appName });
+}
+
+export async function uploadScreenshotToStorage(file, appName, index) {
+  const allowed = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+  if (file.type && !allowed.includes(file.type)) {
+    throw new Error(`Screenshot ${Number(index || 0) + 1}: Invalid type. Use JPG, PNG, WebP, or AVIF.`);
+  }
+  if (file.size > 5 * 1024 * 1024) throw new Error(`Screenshot ${Number(index || 0) + 1}: File too large (max 5 MB).`);
+  return uploadMedia(file, { category: "app_screenshot", appName });
+}
