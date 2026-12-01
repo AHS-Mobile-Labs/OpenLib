@@ -5,11 +5,11 @@ const CACHE_PREFIX = "openlib-static-";
 
 const APP_SHELL = [
   "/",
-  "/index.html",
-  `/styles.css?v=${CACHE_VERSION}`,
-  `/script.js?v=${CACHE_VERSION}`,
-  `/firebase-config.js?v=${CACHE_VERSION}`,
-  `/firebase-db.js?v=${CACHE_VERSION}`,
+  "/css/tokens.css",
+  "/css/base.css",
+  "/css/components.css",
+  "/css/pages.css",
+  "/js/pages/discovery-entry.js",
   `/version-check.js?v=${CACHE_VERSION}`,
   "/manifest.webmanifest",
   "/favicon.svg",

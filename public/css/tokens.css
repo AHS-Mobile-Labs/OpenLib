@@ -1,0 +1,170 @@
+/* ── Self-Hosted Typography Assets ──────────────────────────────────────────── */
+@font-face {
+  font-family: 'Syne';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('/assets/fonts/8vIH7w4qzmVxm2BL9A.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('/assets/fonts/rP2Hp2ywxg089UriCZOIHQ.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Sans';
+  font-style: italic;
+  font-weight: 300 500;
+  font-display: swap;
+  src: url('/assets/fonts/rP2Wp2ywxg089UriCZaSExdy3sGt9zz86D3wyKy58Q.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/assets/fonts/aFTU7PB1QTsUX8KYthqQBA.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/assets/fonts/aFTR7PB1QTsUX8KYvumzEYOtbQ.woff2') format('woff2');
+}
+
+/* ── Semantic Design Tokens: Graphite Dark (Default) ───────────────────────── */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --surface-canvas: #0f1115;
+  --surface-subtle: #14171d;
+  --surface-card: #171a21;
+  --surface-raised: #1e222b;
+  --surface-inset: #0b0d10;
+
+  /* Ink / Text (WCAG 2.2 AA >= 4.5:1 against surface-card) */
+  --ink-primary: #f1f3f5;
+  --ink-secondary: #b4bac7;
+  --ink-muted: #8c94a6;
+  --ink-inverse: #111216;
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  /* Brand & Semantic Accents */
+  --accent-primary: #f59e0b;
+  --accent-primary-hover: #fbbf24;
+  --accent-ink: #111216;
+  --accent-text: #fbbf24;
+  --accent-tint: rgba(245, 158, 11, 0.14);
+
+  --status-success: #34d399;
+  --status-success-tint: rgba(52, 211, 153, 0.14);
+  --status-warning: #fbbf24;
+  --status-warning-tint: rgba(251, 191, 36, 0.14);
+  --status-danger: #f87171;
+  --status-danger-tint: rgba(248, 113, 113, 0.14);
+  --status-info: #60a5fa;
+  --status-info-tint: rgba(96, 165, 250, 0.14);
+
+  --focus-ring: #fbbf24;
+  --icon-filter: invert(1) brightness(0.95);
+  --shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+/* ── Semantic Design Tokens: Warm Archival Light ───────────────────────────── */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-canvas: #f5f3ee;
+  --surface-subtle: #ece9e1;
+  --surface-card: #ffffff;
+  --surface-raised: #f8f7f3;
+  --surface-inset: #e7e3da;
+
+  --ink-primary: #14161b;
+  --ink-secondary: #434956;
+  --ink-muted: #5d6473;
+  --ink-inverse: #ffffff;
+
+  --border-subtle: rgba(20, 22, 27, 0.09);
+  --border-default: rgba(20, 22, 27, 0.16);
+  --border-strong: rgba(20, 22, 27, 0.28);
+
+  --accent-primary: #d97706;
+  --accent-primary-hover: #b45309;
+  --accent-ink: #ffffff;
+  --accent-text: #9a3412;
+  --accent-tint: rgba(217, 119, 6, 0.12);
+
+  --status-success: #15803d;
+  --status-success-tint: rgba(21, 128, 61, 0.11);
+  --status-warning: #b45309;
+  --status-warning-tint: rgba(180, 83, 9, 0.11);
+  --status-danger: #b91c1c;
+  --status-danger-tint: rgba(185, 28, 28, 0.11);
+  --status-info: #1d4ed8;
+  --status-info-tint: rgba(29, 78, 216, 0.11);
+
+  --focus-ring: #b45309;
+  --icon-filter: none;
+  --shadow-overlay: 0 18px 48px rgba(20, 22, 27, 0.18);
+}
+
+/* ── Typography, Spacing & Layout Scale ────────────────────────────────────── */
+:root {
+  --font-display: 'Syne', 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-md: 1.125rem;
+  --text-lg: 1.375rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.25rem;
+
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --container-max: 1280px;
+  --measure-prose: 70ch;
+  --header-height: 64px;
+
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --z-sticky: 40;
+  --z-dropdown: 60;
+  --z-toast: 90;
+}
