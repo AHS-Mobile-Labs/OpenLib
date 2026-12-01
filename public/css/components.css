@@ -532,6 +532,12 @@ dialog.mobile-drawer::backdrop {
   color: var(--ink-muted);
 }
 
+.search-field::-webkit-search-cancel-button,
+.search-field::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .search-kbd {
   padding: 2px 8px;
   border-radius: var(--radius-sm);

@@ -213,33 +213,3 @@ export function bindGridInteractions(gridEl) {
     }
   });
 }
-
-let cachedBookmarkIds = null;
-
-export async function syncBookmarkButtons(root = document, { forceRefresh = false } = {}) {
-  const { user } = getAuthState();
-  if (!user) {
-    cachedBookmarkIds = null;
-    root.querySelectorAll(".card-bookmark-btn.is-active").forEach((btn) => {
-      btn.classList.remove("is-active");
-      btn.innerHTML = iconImg("bookmark");
-    });
-    return;
-  }
-
-  try {
-    if (!cachedBookmarkIds || forceRefresh) {
-      const res = await apiFetch("/api/bookmarks", { requireAuth: true });
-      const ids = Array.isArray(res?.bookmarks)
-        ? res.bookmarks.map((b) => (typeof b === "string" ? b : b.appId || b.app_id)).filter(Boolean)
-        : [];
-      cachedBookmarkIds = new Set(ids);
-    }
-    root.querySelectorAll(".card-bookmark-btn[data-app-id]").forEach((btn) => {
-      const saved = cachedBookmarkIds.has(btn.dataset.appId);
-      btn.classList.toggle("is-active", saved);
-      btn.innerHTML = iconImg(saved ? "star" : "bookmark");
-      btn.title = saved ? "Remove bookmark" : "Save app";
-    });
-  } catch (_) {}
-}

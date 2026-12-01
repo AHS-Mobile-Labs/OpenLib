@@ -12,6 +12,7 @@
     "test:phase16": "node --test tests/*.test.js tests/*.test.mjs"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.1",
     "supabase": "^3.4.0"
   },
   "dependencies": {

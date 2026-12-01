@@ -376,6 +376,7 @@ export function initDiscovery() {
       e.preventDefault();
       window.location.href = suggestOptions[activeSuggestIndex];
     } else if (e.key === "Escape") {
+      if (!suggestBox.hidden) e.preventDefault();
       closeSuggestions();
     }
   });
