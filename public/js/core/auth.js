@@ -10,10 +10,35 @@ import { escHtml, escUrl, showToast } from "/js/core/utils.js";
 
 let _currentUser = null;
 let _userRecord = null;
+let _permissions = null;
+let _authFlags = {};
+let _authReady = false;
 const _listeners = new Set();
 
 export function getAuthState() {
-  return { user: _currentUser, userRecord: _userRecord };
+  return {
+    user: _currentUser,
+    userRecord: _userRecord,
+    permissions: _permissions,
+    authFlags: _authFlags,
+    authReady: _authReady
+  };
+}
+
+export async function refreshAuthSession() {
+  if (!_currentUser) {
+    _userRecord = null;
+    _permissions = null;
+    _authFlags = {};
+    return getAuthState();
+  }
+  const res = await apiFetch("/api/auth/session", { requireAuth: true });
+  _userRecord = res?.userRecord || null;
+  _permissions = res?.permissions || null;
+  _authFlags = res?.authFlags || {};
+  renderAuthUI();
+  for (const cb of _listeners) cb(getAuthState());
+  return getAuthState();
 }
 
 export function onAuthChange(cb) {
@@ -126,6 +151,8 @@ export async function handleSignOut() {
     await signOutUser();
     _currentUser = null;
     _userRecord = null;
+    _permissions = null;
+    _authFlags = {};
     renderAuthUI();
     for (const cb of _listeners) cb(getAuthState());
     showToast("Signed out");
@@ -149,12 +176,19 @@ export async function initAuth() {
       try {
         const res = await apiFetch("/api/auth/session", { requireAuth: true });
         _userRecord = res?.userRecord || null;
+        _permissions = res?.permissions || null;
+        _authFlags = res?.authFlags || {};
       } catch (_) {
         _userRecord = null;
+        _permissions = null;
+        _authFlags = {};
       }
     } else {
       _userRecord = null;
+      _permissions = null;
+      _authFlags = {};
     }
+    _authReady = true;
     renderAuthUI();
     for (const cb of _listeners) cb(getAuthState());
   });
