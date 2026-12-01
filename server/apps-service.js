@@ -1,5 +1,11 @@
 const { createAnonClient, createUserClient, createServiceClient } = require("./supabase");
 const { HttpError, extractBearerToken } = require("./auth-service");
+const {
+  matchesSearchQuery,
+  sortApps,
+  computeFacets,
+  buildSuggestions
+} = require("./shared/discovery");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,96}[a-z0-9])?$/;
@@ -284,7 +290,8 @@ function createAppsService(deps = {}) {
     const platform = String(queryParams.get("platform") || "").trim();
     const tag = String(queryParams.get("tag") || "").trim().toLowerCase();
     const alternative = String(queryParams.get("alternative") || "").trim().toLowerCase();
-    const featured = queryParams.get("featured") === "true";
+    const featured = queryParams.get("featured") === "true" || queryParams.get("verified") === "true";
+    const includeFacets = queryParams.get("includeFacets") === "true";
     const sort = String(queryParams.get("sort") || "popular").trim();
     const ownerParam = String(queryParams.get("owner") || "").trim();
     const statusParam = String(queryParams.get("status") || "").trim();
@@ -292,10 +299,12 @@ function createAppsService(deps = {}) {
     const limit = Math.min(1000, Math.max(1, parseInt(queryParams.get("limit") || "1000", 10) || 1000));
 
     let query = client.from("apps").select("*");
-    if (category && category !== "All") query = query.eq("category", category);
-    if (subcategory && subcategory !== "All") query = query.eq("subcategory", subcategory);
-    if (platform && platform !== "All") query = query.contains("platforms", [platform]);
-    if (featured) query = query.eq("open_source_verified", true);
+    if (!includeFacets) {
+      if (category && category !== "All") query = query.eq("category", category);
+      if (subcategory && subcategory !== "All") query = query.eq("subcategory", subcategory);
+      if (platform && platform !== "All") query = query.contains("platforms", [platform]);
+      if (featured) query = query.eq("open_source_verified", true);
+    }
     if (statusParam && MODERATION_STATUSES.has(statusParam)) {
       query = query.eq("moderation_status", statusParam);
     }
@@ -324,18 +333,18 @@ function createAppsService(deps = {}) {
     const { data, error } = await query;
     if (error) throw new HttpError(500, `Failed to load apps: ${error.message}`);
 
-    let mapped = (data || []).map(mapDbAppToClient);
+    const baseMapped = (data || []).map(mapDbAppToClient);
+    let mapped = baseMapped;
+
+    if (includeFacets) {
+      if (category && category !== "All") mapped = mapped.filter((a) => a.category === category);
+      if (subcategory && subcategory !== "All") mapped = mapped.filter((a) => (a.subcategory || "General") === subcategory);
+      if (platform && platform !== "All") mapped = mapped.filter((a) => Array.isArray(a.platforms) && a.platforms.includes(platform));
+      if (featured) mapped = mapped.filter((a) => Boolean(a.openSourceVerified));
+    }
 
     if (search) {
-      mapped = mapped.filter((a) =>
-        a.name.toLowerCase().includes(search)
-        || a.description.toLowerCase().includes(search)
-        || a.category.toLowerCase().includes(search)
-        || a.subcategory.toLowerCase().includes(search)
-        || a.alternative.toLowerCase().includes(search)
-        || a.tags.some((t) => t.toLowerCase().includes(search))
-        || a.platforms.some((p) => p.toLowerCase().includes(search))
-      );
+      mapped = mapped.filter((a) => matchesSearchQuery(a, search));
     }
     if (tag) {
       mapped = mapped.filter((a) => a.tags.some((t) => t.toLowerCase() === tag));
@@ -344,17 +353,40 @@ function createAppsService(deps = {}) {
       mapped = mapped.filter((a) => a.alternative.toLowerCase().includes(alternative));
     }
 
+    mapped = sortApps(mapped, sort, search);
+
     const total = mapped.length;
     const offset = (page - 1) * limit;
     const paged = mapped.slice(offset, offset + limit);
 
-    return {
+    const response = {
       apps: paged,
       total,
       page,
       limit,
       hasMore: offset + paged.length < total
     };
+    if (includeFacets) {
+      response.facets = computeFacets(baseMapped, { q: search, category, subcategory, platform, verified: featured });
+    }
+    return response;
+  }
+
+  async function suggestApps(req, config, queryParams) {
+    const q = String(queryParams.get("q") || "").trim().slice(0, 120);
+    if (!q) return { query: "", apps: [], categories: [], alternatives: [] };
+
+    const { client } = await resolveReadClient(req, config);
+    const { data, error } = await client
+      .from("apps")
+      .select("id, name, description, category, subcategory, alternative, logo, platforms, tags, developer, license, open_source_verified, likes, views")
+      .eq("moderation_status", "active")
+      .order("likes", { ascending: false })
+      .limit(1000);
+    if (error) throw new HttpError(500, `Failed to load suggestions: ${error.message}`);
+
+    const mapped = (data || []).map(mapDbAppToClient);
+    return buildSuggestions(mapped, q, 8);
   }
 
   async function getAppById(req, config, appId, { includeVersions = false } = {}) {
@@ -1046,6 +1078,7 @@ function createAppsService(deps = {}) {
 
   return {
     listApps,
+    suggestApps,
     getAppById,
     listAppVersions,
     createApp,

@@ -7,6 +7,7 @@ const {
   robotsTxt,
   slugify
 } = require("../shared/seo");
+const { parseDiscoveryParams } = require("../shared/discovery");
 const {
   sendJson,
   sendHtml,
@@ -93,7 +94,8 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
     // 3. SSR Application & SEO Routes
     if (pathname === "/" || pathname === "") {
       const { apps } = await seoService.getPublicApps(config);
-      return sendPageModel(res, renderHomePage({ apps, siteUrl }));
+      const params = parseDiscoveryParams(reqUrl.searchParams);
+      return sendPageModel(res, renderHomePage({ apps, params, siteUrl, config }));
     }
 
     const appSubMatch = pathname.match(/^\/app\/([^/]+)\/(reviews|edit-requests|versions)$/);
@@ -143,19 +145,19 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
     if (pathname.startsWith("/category/")) {
       const slug = slugify(decodeURIComponent(pathname.slice("/category/".length)));
       const { apps } = await seoService.getPublicApps(config);
-      return sendPageModel(res, renderCollectionPage({ kind: "category", slug, apps, siteUrl }));
+      return sendPageModel(res, renderCollectionPage({ kind: "category", slug, apps, siteUrl, config }));
     }
 
     if (pathname.startsWith("/tag/")) {
       const slug = slugify(decodeURIComponent(pathname.slice("/tag/".length)));
       const { apps } = await seoService.getPublicApps(config);
-      return sendPageModel(res, renderCollectionPage({ kind: "tag", slug, apps, siteUrl }));
+      return sendPageModel(res, renderCollectionPage({ kind: "tag", slug, apps, siteUrl, config }));
     }
 
     if (pathname.startsWith("/alternatives/")) {
       const slug = slugify(decodeURIComponent(pathname.slice("/alternatives/".length)));
       const { apps } = await seoService.getPublicApps(config);
-      return sendPageModel(res, renderCollectionPage({ kind: "alternative", slug, apps, siteUrl }));
+      return sendPageModel(res, renderCollectionPage({ kind: "alternative", slug, apps, siteUrl, config }));
     }
 
     if (pathname.startsWith("/compare/")) {
@@ -167,7 +169,7 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
     const topicSlug = pathname.slice(1);
     if (SEO_TOPIC_BY_SLUG.has(topicSlug)) {
       const { apps } = await seoService.getPublicApps(config);
-      return sendPageModel(res, renderCollectionPage({ kind: "topic", slug: topicSlug, apps, siteUrl }));
+      return sendPageModel(res, renderCollectionPage({ kind: "topic", slug: topicSlug, apps, siteUrl, config }));
     }
 
     if (pathname === "/rankings") {

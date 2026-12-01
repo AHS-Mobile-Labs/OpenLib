@@ -9,6 +9,7 @@ const {
   safeJsonLdString,
   withSiteJsonLd
 } = require("../shared/seo");
+const { renderDocumentShell } = require("./components/shell");
 
 const ALL_VIEW_IDS = [
   "home-view",
@@ -68,7 +69,6 @@ function buildHeadMetadataHtml(meta, config) {
     authBackend: config?.authBackend || "supabase",
     siteUrl
   };
-
   const configScript = (config?.supabaseUrl && config?.supabaseAnonKey)
     ? `\n  <script>window.__OPENLIB_PUBLIC_CONFIG__=${safeJsonLdString(pubCfg)};</script>`
     : "";
@@ -99,39 +99,29 @@ function buildHeadMetadataHtml(meta, config) {
 }
 
 function renderSsrPage(publicDir, pageModel, config = {}) {
+  if (pageModel?.usePhase2Shell) {
+    return renderDocumentShell({
+      meta: pageModel.meta,
+      config,
+      activeNav: pageModel.activeNav,
+      totalApps: pageModel.totalApps,
+      mainHtml: pageModel.mainHtml,
+      entryScript: pageModel.entryScript
+    });
+  }
+
   let html = readBaseHtmlTemplate(publicDir);
 
-  // 1. Replace static <title>, meta, canonical, OG, Twitter, and JSON-LD in <head>
   html = html
     .replace(/<meta name="description" id="meta-description"[\s\S]*?<script id="jsonld" type="application\/ld\+json">[\s\S]*?<\/script>/, () => buildHeadMetadataHtml(pageModel.meta || {}, config).trim());
 
-  // 2. Replace legacy Firestore footer copy in SSR output
   html = html.replace(
     /All data is stored in Firestore\./g,
     "All data is stored in Supabase PostgreSQL."
   );
 
-  // 3. Activate requested view container and populate SSR content
   const activeViewId = pageModel.activeViewId || "home-view";
-
-  if (activeViewId === "home-view") {
-    if (pageModel.homeGridHtml) {
-      html = html.replace(
-        /<div id="app-grid" role="list">[\s\S]*?<\/div>\s*<\/section>/,
-        () => `<div id="app-grid" role="list">${pageModel.homeGridHtml}</div>\n    </section>`
-      );
-    }
-    if (pageModel.homeCategoryHtml) {
-      html = html.replace(
-        /<div class="seo-links-inner">/,
-        () => `<div class="seo-links-inner">\n        ${pageModel.homeCategoryHtml}`
-      );
-    }
-    const homeSlot = renderPlacementSlot("home-banner", { config });
-    if (homeSlot) {
-      html = html.replace(/<section class="seo-links-section"/, () => `${homeSlot}\n    <section class="seo-links-section"`);
-    }
-  } else {
+  if (activeViewId !== "home-view") {
     html = html.replace(
       /<main id="home-view">/,
       '<main id="home-view" class="initially-hidden" style="display:none">'

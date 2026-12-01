@@ -63,6 +63,11 @@ function createApiRouter({
     }
 
     // ── Applications & App Versions APIs ─────────────────────────────────────
+    if (pathname === "/api/apps/suggest" && req.method === "GET") {
+      sendJson(res, 200, await appsService.suggestApps(req, config, reqUrl.searchParams));
+      return true;
+    }
+
     if (pathname === "/api/apps" && req.method === "GET") {
       sendJson(res, 200, await appsService.listApps(req, config, reqUrl.searchParams));
       return true;
