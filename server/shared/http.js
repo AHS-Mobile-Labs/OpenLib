@@ -68,7 +68,8 @@ function buildSecurityHeaders(config = {}) {
     "img-src 'self' data: blob: https:",
     "font-src 'self'",
     `connect-src ${[...new Set(connectSources)].join(" ")}`,
-    "frame-src https://www.youtube.com https://youtube.com https://*.youtube.com",
+    "frame-src https://www.youtube.com https://youtube.com https://*.youtube.com https://www.youtube-nocookie.com",
+    "frame-ancestors 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'"
@@ -78,6 +79,7 @@ function buildSecurityHeaders(config = {}) {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",
     "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Content-Security-Policy": csp
   };

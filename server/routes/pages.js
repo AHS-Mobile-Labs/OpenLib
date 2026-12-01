@@ -28,6 +28,12 @@ const {
   renderTrendingPage,
   renderRolesPage,
   renderTeamPage,
+  renderProfilePage,
+  renderOrgPage,
+  renderAdminPage,
+  renderVerifyPage,
+  renderTeamManagePage,
+  renderAuthCallbackPage,
   renderPolicyPage,
   renderAppShellViewPage,
   renderNotFoundPage
@@ -191,7 +197,8 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
     }
 
     if (pathname === "/team") {
-      return sendPageModel(res, renderTeamPage({ siteUrl }));
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderTeamPage({ apps, siteUrl }));
     }
 
     if (pathname === "/privacy" || pathname === "/terms") {
@@ -201,67 +208,32 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
     }
 
     if (pathname === "/profile" || pathname.startsWith("/profile/")) {
-      return sendPageModel(res, renderAppShellViewPage({
-        activeViewId: "profile-view",
-        title: "User Profile | OpenLib",
-        description: "View community contributor profile, saved apps, and submissions on OpenLib.",
-        urlPath: pathname,
-        siteUrl
-      }));
+      const uid = pathname.startsWith("/profile/") ? decodeURIComponent(pathname.slice("/profile/".length)) : "";
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderProfilePage({ uid, urlPath: pathname, apps, siteUrl }));
     }
 
-    if (pathname.startsWith("/org/")) {
-      return sendPageModel(res, renderAppShellViewPage({
-        activeViewId: "org-view",
-        title: "Organization | OpenLib",
-        description: "View organization profile, members, and open-source apps on OpenLib.",
-        urlPath: pathname,
-        siteUrl
-      }));
+    if (pathname === "/org" || pathname.startsWith("/org/")) {
+      const orgId = pathname.startsWith("/org/") ? decodeURIComponent(pathname.slice("/org/".length)) : "";
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderOrgPage({ orgId, urlPath: pathname, apps, siteUrl }));
     }
 
     if (pathname === "/admin") {
-      return sendPageModel(res, renderAppShellViewPage({
-        activeViewId: "admin-view",
-        title: "Admin Dashboard | OpenLib",
-        description: "OpenLib moderation and administrative workspace.",
-        urlPath: "/admin",
-        noindex: true,
-        siteUrl
-      }));
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderAdminPage({ apps, siteUrl }));
     }
 
     if (pathname === "/verify") {
-      return sendPageModel(res, renderAppShellViewPage({
-        activeViewId: "verify-view",
-        title: "Verify Submissions | OpenLib",
-        description: "Review submitted open-source applications.",
-        urlPath: "/verify",
-        noindex: true,
-        siteUrl
-      }));
+      return sendPageModel(res, renderVerifyPage({ siteUrl }));
     }
 
     if (pathname === "/team/manage") {
-      return sendPageModel(res, renderAppShellViewPage({
-        activeViewId: "team-manage-view",
-        title: "Manage Team | OpenLib",
-        description: "OpenLib team permissions and administration.",
-        urlPath: "/team/manage",
-        noindex: true,
-        siteUrl
-      }));
+      return sendPageModel(res, renderTeamManagePage({ siteUrl }));
     }
 
     if (pathname === "/auth/callback") {
-      return sendPageModel(res, renderAppShellViewPage({
-        activeViewId: "home-view",
-        title: "Signing in… | OpenLib",
-        description: "Completing OpenLib authentication.",
-        urlPath: "/auth/callback",
-        noindex: true,
-        siteUrl
-      }));
+      return sendPageModel(res, renderAuthCallbackPage({ siteUrl }));
     }
 
     // 4. Static Files (assets, docs, js, css, manifest, policy txt) — NO SPA fallback for unknown paths

@@ -507,54 +507,16 @@ function renderNotFoundPage({
   };
 }
 
-// Phase 3 views delegated cleanly to ./phase3-pages.js (module.exports)
+// Phase 3 and Phase 4 views delegated to ./phase3-pages.js and ./phase4-pages.js
 
-
-function renderTeamPage({ siteUrl = BASE_URL } = {}) {
-  const title = "OpenLib Team | Open Source Software Curation";
-  const description = "Meet the OpenLib team and learn how OpenLib curates open-source software alternatives, reviews submissions, and maintains the app library.";
-  const url = `${siteUrl}/team`;
-  return {
-    statusCode: 200,
-    activeViewId: "team-view",
-    meta: {
-      title,
-      description,
-      keywords: ["openlib team", "open source software curation", "openlib maintainers"],
-      url,
-      jsonLd: {
-        "@graph": [
-          breadcrumbJsonLd([
-            { name: "OpenLib", url: `${siteUrl}/` },
-            { name: "Team", url }
-          ]),
-          {
-            "@type": "AboutPage",
-            "@id": `${url}#webpage`,
-            name: "OpenLib Team",
-            url,
-            description,
-            isPartOf: { "@id": `${siteUrl}/#website` }
-          }
-        ]
-      }
-    },
-    viewHtml: `
-      <article class="team-page">
-        <a href="/" class="back-link">← Back to library</a>
-        <h1>OpenLib Team</h1>
-        <p>${escHtml(description)}</p>
-        <p><a href="${GITHUB_URL}" target="_blank" rel="noopener">Contribute on GitHub</a></p>
-      </article>`
-  };
-}
-
-function renderAppShellViewPage({ activeViewId, title, description, urlPath, noindex = false, siteUrl = BASE_URL } = {}) {
+function renderAppShellViewPage({ title, description, urlPath, noindex = false, siteUrl = BASE_URL } = {}) {
   const url = `${siteUrl}${urlPath}`;
   return {
     statusCode: 200,
-    activeViewId,
+    usePhase2Shell: true,
     noindex,
+    activeNav: "explore",
+    entryScript: "/js/pages/collection-entry.js",
     meta: {
       title,
       description,
@@ -565,7 +527,14 @@ function renderAppShellViewPage({ activeViewId, title, description, urlPath, noi
         { name: title.replace(/\s*\|\s*OpenLib$/, ""), url }
       ])
     },
-    viewHtml: `<div class="detail-loading">Loading…</div>`
+    mainHtml: `
+      <section class="container seo-page">
+        <div class="surface-panel empty-state">
+          <h1>${escHtml(title.replace(/\s*\|\s*OpenLib$/, ""))}</h1>
+          <p class="muted-note">${escHtml(description || "Loading requested OpenLib resource…")}</p>
+          <a href="/" class="btn btn-secondary">Back to library</a>
+        </div>
+      </section>`
   };
 }
 
@@ -577,6 +546,16 @@ const {
   renderRolesPage
 } = require("./phase3-pages");
 
+const {
+  renderProfilePage,
+  renderOrgPage,
+  renderTeamPage,
+  renderAdminPage,
+  renderVerifyPage,
+  renderTeamManagePage,
+  renderAuthCallbackPage
+} = require("./phase4-pages");
+
 module.exports = {
   renderHomePage,
   renderAppPage,
@@ -586,6 +565,12 @@ module.exports = {
   renderTrendingPage,
   renderRolesPage,
   renderTeamPage,
+  renderProfilePage,
+  renderOrgPage,
+  renderAdminPage,
+  renderVerifyPage,
+  renderTeamManagePage,
+  renderAuthCallbackPage,
   renderPolicyPage,
   renderAppShellViewPage,
   renderNotFoundPage
