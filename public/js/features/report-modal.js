@@ -1,14 +1,14 @@
 import { escHtml, openDialog, closeDialog, showToast } from "/js/core/utils.js";
-import { apiFetch, getAuthState, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, getAuthState, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 
 export function openReportModal(appId, appName) {
   const { user } = getAuthState();
   if (!user) {
     const body = openDialog("Sign in to report", `
       <p>Sign in with your OpenLib account to submit a report for <strong>${escHtml(appName || appId)}</strong>.</p>
-      <button type="button" class="btn btn-primary" id="report-signin-cta">Sign in with Google</button>
+      ${renderSignInButtonsHtml()}
     `);
-    body?.querySelector("#report-signin-cta")?.addEventListener("click", handleGoogleSignIn);
+    bindSignInButtons(body);
     return;
   }
 

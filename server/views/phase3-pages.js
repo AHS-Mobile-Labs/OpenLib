@@ -1112,7 +1112,7 @@ function renderRolesPage({ apps = [], siteUrl = BASE_URL } = {}) {
         <div class="roles-account-placeholder">
           <h2>Your Role Progress</h2>
           <p class="muted-note">Sign in to inspect your current tier, achievement eligibility, and role applications.</p>
-          <button type="button" class="btn btn-primary" id="roles-signin-btn">${tabIcon("account")} Sign in with Google</button>
+          <button type="button" class="btn btn-primary" id="roles-signin-btn">${tabIcon("account")} Continue with Google</button>
         </div>
       </section>
 

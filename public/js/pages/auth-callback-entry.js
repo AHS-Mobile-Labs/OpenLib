@@ -1,6 +1,6 @@
 import { initTheme } from "/js/core/theme.js";
 import { initNavigation } from "/js/core/nav.js";
-import { initAuth, onAuthChange, handleGoogleSignIn } from "/js/core/auth.js";
+import { initAuth, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { escHtml } from "/js/core/utils.js";
 
 const POST_LOGIN_PATH_KEY = "openlib_post_login_path";
@@ -21,18 +21,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const statusBox = document.getElementById("auth-callback-status");
   const url = new URL(window.location.href);
-  const errDesc = url.searchParams.get("error_description") || url.searchParams.get("error");
+  const errCode = url.searchParams.get("error") || "";
+  const errDesc = url.searchParams.get("error_description") || errCode;
   const nextPath = peekSavedRedirect();
 
   if (errDesc && statusBox) {
+    const isCancelled = errCode === "access_denied" || /cancel|denied/i.test(errDesc);
     statusBox.innerHTML = `
-      <h1>Sign-in could not be completed</h1>
+      <h1>${isCancelled ? "Sign-in was cancelled" : "Sign-in could not be completed"}</h1>
       <p class="muted-note">${escHtml(errDesc)}</p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
-        <button type="button" class="btn btn-primary" id="retry-oauth-btn">Try Google Sign-in Again</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center">
+        ${renderSignInButtonsHtml()}
         <a href="/" class="btn btn-secondary">Return Home</a>
       </div>`;
-    statusBox.querySelector("#retry-oauth-btn")?.addEventListener("click", handleGoogleSignIn);
+    bindSignInButtons(statusBox);
     initAuth();
     return;
   }

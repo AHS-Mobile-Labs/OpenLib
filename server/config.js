@@ -85,6 +85,7 @@ function loadConfig(env = process.env, options = {}) {
     siteUrl: String(env.OPENLIB_SITE_URL || "https://www.openlib.online").trim().replace(/\/+$/, ""),
     allowedOrigins: parseOrigins(env.OPENLIB_ALLOWED_ORIGINS),
     adsEnabled: String(env.OPENLIB_ADS_ENABLED || "").trim().toLowerCase() === "true",
+    githubOAuthEnabled: String(env.OPENLIB_GITHUB_OAUTH_ENABLED || "").trim().toLowerCase() === "true",
     supabaseUrl,
     supabaseAnonKey,
     serviceRoleKey,
@@ -129,7 +130,8 @@ function getPublicConfig(config) {
     supabaseUrl: config.supabaseUrl,
     supabaseAnonKey: config.supabaseAnonKey,
     authBackend: config.authBackend,
-    siteUrl: config.siteUrl
+    siteUrl: config.siteUrl,
+    githubOAuthEnabled: Boolean(config.githubOAuthEnabled)
   };
 }
 

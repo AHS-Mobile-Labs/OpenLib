@@ -1,5 +1,7 @@
 import {
+  isGitHubAuthEnabled,
   signInWithGoogle,
+  signInWithGitHub,
   signOutUser,
   onUserAuthStateChanged,
   completeRedirectSignIn,
@@ -7,6 +9,33 @@ import {
   refreshAccessToken
 } from "/js/core/supabase-facade.js";
 import { escHtml, escUrl, showToast } from "/js/core/utils.js";
+
+const GITHUB_SVG = `<svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5"/></svg>`;
+
+export function isGitHubOAuthEnabled() {
+  return isGitHubAuthEnabled();
+}
+
+export function renderSignInButtonsHtml({ sizeClass = "" } = {}) {
+  const cls = sizeClass ? ` ${sizeClass}` : "";
+  const ghBtn = isGitHubAuthEnabled()
+    ? `<button type="button" class="btn btn-secondary${cls} ol-github-signin-trigger">${GITHUB_SVG} Continue with GitHub</button>`
+    : "";
+  return `
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn btn-primary${cls} ol-google-signin-trigger">Continue with Google</button>
+      ${ghBtn}
+    </div>`;
+}
+
+export function bindSignInButtons(root = document) {
+  root?.querySelectorAll(".ol-google-signin-trigger").forEach((btn) => {
+    btn.addEventListener("click", () => handleGoogleSignIn(btn));
+  });
+  root?.querySelectorAll(".ol-github-signin-trigger").forEach((btn) => {
+    btn.addEventListener("click", () => handleGitHubSignIn(btn));
+  });
+}
 
 let _currentUser = null;
 let _userRecord = null;
@@ -84,6 +113,7 @@ function renderAuthUI() {
   const content = document.getElementById("auth-content");
 
   const drawerSignIn = document.getElementById("drawer-google-signin-btn");
+  const drawerGithubSignIn = document.getElementById("drawer-github-signin-btn");
   const drawerSignOut = document.getElementById("drawer-signout-btn");
   const drawerProfile = document.getElementById("drawer-profile-link");
   const drawerAdmin = document.getElementById("drawer-admin-link");
@@ -115,10 +145,12 @@ function renderAuthUI() {
       document.getElementById("signout-btn")?.addEventListener("click", handleSignOut);
     }
     if (drawerSignIn) drawerSignIn.hidden = true;
+    if (drawerGithubSignIn) drawerGithubSignIn.hidden = true;
     if (drawerSignOut) drawerSignOut.hidden = false;
     if (drawerProfile) drawerProfile.hidden = false;
     if (drawerAdmin) drawerAdmin.hidden = !canModerate;
   } else {
+    const githubEnabled = isGitHubAuthEnabled();
     if (trigger) trigger.dataset.authState = "signed-out";
     if (label) label.textContent = "Account";
     if (iconWrap) {
@@ -127,23 +159,46 @@ function renderAuthUI() {
     if (content) {
       content.innerHTML = `
         <button type="button" class="auth-dropdown-item" id="google-signin-btn" role="menuitem">
-          <img class="ui-icon" src="/assets/tabler-icons-3.44.0/icons/outline/user.svg" alt="" width="16" height="16" aria-hidden="true"> Sign in with Google
-        </button>`;
-      document.getElementById("google-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+          <img class="ui-icon" src="/assets/tabler-icons-3.44.0/icons/outline/user.svg" alt="" width="16" height="16" aria-hidden="true"> Continue with Google
+        </button>
+        ${githubEnabled ? `<button type="button" class="auth-dropdown-item" id="github-signin-btn" role="menuitem">${GITHUB_SVG} Continue with GitHub</button>` : ""}`;
+      document.getElementById("google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
+      document.getElementById("github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
     }
     if (drawerSignIn) drawerSignIn.hidden = false;
+    if (drawerGithubSignIn) drawerGithubSignIn.hidden = !githubEnabled;
     if (drawerSignOut) drawerSignOut.hidden = true;
     if (drawerProfile) drawerProfile.hidden = true;
     if (drawerAdmin) drawerAdmin.hidden = true;
   }
 }
 
-export async function handleGoogleSignIn() {
-  try {
-    await signInWithGoogle();
-  } catch (err) {
-    showToast(err?.message || "Could not start Google sign-in.");
+async function startOAuthSignIn(providerLabel, signInFn, triggerBtn) {
+  const btn = triggerBtn instanceof HTMLElement ? triggerBtn : null;
+  const originalHtml = btn ? btn.innerHTML : null;
+  if (btn) {
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = `Connecting to ${providerLabel}...`;
   }
+  try {
+    await signInFn();
+  } catch (err) {
+    if (btn && originalHtml !== null) {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.innerHTML = originalHtml;
+    }
+    showToast(err?.message || `Could not start ${providerLabel} sign-in.`);
+  }
+}
+
+export async function handleGoogleSignIn(triggerBtn) {
+  return startOAuthSignIn("Google", signInWithGoogle, triggerBtn);
+}
+
+export async function handleGitHubSignIn(triggerBtn) {
+  return startOAuthSignIn("GitHub", signInWithGitHub, triggerBtn);
 }
 
 export async function handleSignOut() {
@@ -162,8 +217,10 @@ export async function handleSignOut() {
 }
 
 export async function initAuth() {
-  document.getElementById("google-signin-btn")?.addEventListener("click", handleGoogleSignIn);
-  document.getElementById("drawer-google-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+  document.getElementById("google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
+  document.getElementById("github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
+  document.getElementById("drawer-google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
+  document.getElementById("drawer-github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
   document.getElementById("drawer-signout-btn")?.addEventListener("click", handleSignOut);
 
   completeRedirectSignIn().catch((err) => {
@@ -174,14 +231,26 @@ export async function initAuth() {
     _currentUser = user;
     if (user) {
       try {
-        const res = await apiFetch("/api/auth/session", { requireAuth: true });
+        let res;
+        try {
+          res = await apiFetch("/api/auth/session", { requireAuth: true });
+        } catch (sessionErr) {
+          if (sessionErr?.status === 403 && /not provisioned/i.test(sessionErr.message || "")) {
+            res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true });
+          } else {
+            throw sessionErr;
+          }
+        }
         _userRecord = res?.userRecord || null;
         _permissions = res?.permissions || null;
         _authFlags = res?.authFlags || {};
-      } catch (_) {
+      } catch (err) {
         _userRecord = null;
         _permissions = null;
         _authFlags = {};
+        if (err?.status === 403) {
+          showToast(err.message || "Authentication could not be verified.");
+        }
       }
     } else {
       _userRecord = null;

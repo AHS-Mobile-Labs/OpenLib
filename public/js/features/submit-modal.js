@@ -1,5 +1,5 @@
 import { escHtml, escAttr, openDialog, closeDialog, showToast } from "/js/core/utils.js";
-import { apiFetch, getAuthState, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, getAuthState, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { uploadLogoToStorage, uploadScreenshotToStorage } from "/js/core/supabase-facade.js";
 
 const FALLBACK_CATEGORIES = [
@@ -12,10 +12,10 @@ export async function openSubmitModal() {
   const { user } = getAuthState();
   if (!user) {
     const body = openDialog("Sign in to submit an app", `
-      <p>Sign in with Google to submit a free, open-source software listing for community review.</p>
-      <button type="button" class="btn btn-primary" id="submit-signin-cta">Sign in with Google</button>
+      <p>Sign in to submit a free, open-source software listing for community review.</p>
+      ${renderSignInButtonsHtml()}
     `);
-    body?.querySelector("#submit-signin-cta")?.addEventListener("click", handleGoogleSignIn);
+    bindSignInButtons(body);
     return;
   }
 

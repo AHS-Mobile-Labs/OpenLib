@@ -8,7 +8,7 @@ import {
   openConfirmDialog,
   showToast
 } from "/js/core/utils.js";
-import { apiFetch, getAuthState, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, getAuthState, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 
 function renderStarsText(rating) {
   const n = Math.max(1, Math.min(5, Math.round(Number(rating || 5))));
@@ -66,10 +66,10 @@ export async function mountReviewsWidget({ container, formMount, writeBtn, appId
     if (!user) {
       formMount.innerHTML = `
         <div class="surface-panel" style="margin-bottom:14px">
-          <p class="muted-note" style="margin-bottom:10px">Sign in with Google to leave a community review.</p>
-          <button type="button" class="btn btn-primary btn-sm" id="review-signin-cta">Sign in with Google</button>
+          <p class="muted-note" style="margin-bottom:10px">Sign in to leave a community review.</p>
+          ${renderSignInButtonsHtml({ sizeClass: "btn-sm" })}
         </div>`;
-      formMount.querySelector("#review-signin-cta")?.addEventListener("click", handleGoogleSignIn);
+      bindSignInButtons(formMount);
       return;
     }
 

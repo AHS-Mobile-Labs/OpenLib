@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { iconImg } from "/js/core/utils.js";
 import { renderSubmissionsWorkspace, bindSubmissionsHandlers } from "/js/features/submissions-panel.js";
 
@@ -51,9 +51,9 @@ initPageShell(() => {
         <section class="surface-panel empty-state">
           <h1>Sign in required</h1>
           <p class="muted-note">Maintainer, OpenLib Team, or Admin access is required to verify submissions.</p>
-          <button type="button" class="btn btn-primary" id="verify-signin-btn">Sign in with Google</button>
+          <div style="display:flex;justify-content:center">${renderSignInButtonsHtml()}</div>
         </section>`;
-      root.querySelector("#verify-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+      bindSignInButtons(root);
       return;
     }
 

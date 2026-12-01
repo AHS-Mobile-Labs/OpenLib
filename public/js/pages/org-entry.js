@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import {
   escHtml,
   escAttr,
@@ -53,7 +53,14 @@ initPageShell(() => {
       </section>`;
 
     root.querySelector("#org-dir-create-btn")?.addEventListener("click", () => {
-      if (!auth.user) { handleGoogleSignIn(); return; }
+      if (!auth.user) {
+        const body = openDialog("Sign in to create an organization", `
+          <p class="muted-note" style="margin-bottom:14px">Sign in with your OpenLib account to register an organization profile.</p>
+          ${renderSignInButtonsHtml()}
+        `);
+        bindSignInButtons(body);
+        return;
+      }
       window.location.href = "/profile";
     });
   };

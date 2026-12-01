@@ -10,14 +10,33 @@ const _authListeners = new Set();
 
 function normalizeUser(supaUser) {
   if (!supaUser || !supaUser.id) return null;
+  const rawIdentities = Array.isArray(supaUser.identities) ? supaUser.identities : [];
+  const providerData = rawIdentities
+    .map((ident) => {
+      if (ident?.provider === "google") return { providerId: "google.com", id: ident.id || ident.identity_id };
+      if (ident?.provider === "github") return { providerId: "github.com", id: ident.id || ident.identity_id };
+      return null;
+    })
+    .filter(Boolean);
+  if (!providerData.length) {
+    const fallback = Array.isArray(supaUser.app_metadata?.providers) ? supaUser.app_metadata.providers : [];
+    if (fallback.includes("google")) providerData.push({ providerId: "google.com" });
+    if (fallback.includes("github")) providerData.push({ providerId: "github.com" });
+  }
   return {
     id: supaUser.id,
     uid: supaUser.id,
     email: supaUser.email || "",
     emailVerified: Boolean(supaUser.email_confirmed_at),
-    displayName: supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || supaUser.email || "User",
-    photoURL: supaUser.user_metadata?.avatar_url || supaUser.user_metadata?.picture || ""
+    displayName: supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || supaUser.user_metadata?.user_name || supaUser.email || "User",
+    photoURL: supaUser.user_metadata?.avatar_url || supaUser.user_metadata?.picture || "",
+    providerData,
+    rawIdentities
   };
+}
+
+export function isGitHubAuthEnabled() {
+  return Boolean(typeof window !== "undefined" && window.__OPENLIB_PUBLIC_CONFIG__?.githubOAuthEnabled === true);
 }
 
 function setSessionState(session) {
@@ -93,6 +112,72 @@ export async function signInWithGoogle() {
     }
   });
   if (error) throw new Error(error.message || "Google sign-in failed");
+}
+
+export async function signInWithGitHub() {
+  if (!isGitHubAuthEnabled()) {
+    const err = new Error("GitHub sign-in is disabled on this environment.");
+    err.code = "auth/provider-disabled";
+    throw err;
+  }
+  const client = await initSupabaseClient();
+  const { error } = await client.auth.signInWithOAuth({
+    provider: "github",
+    options: {
+      redirectTo: buildRedirectUrl(),
+      scopes: "read:user user:email"
+    }
+  });
+  if (error) throw new Error(error.message || "GitHub sign-in failed");
+}
+
+export async function linkProviderToCurrentUser(providerId) {
+  if (providerId === "github.com" && !isGitHubAuthEnabled()) {
+    const err = new Error("GitHub linking is disabled on this environment.");
+    err.code = "auth/provider-disabled";
+    throw err;
+  }
+  const client = await initSupabaseClient();
+  const { data } = await client.auth.getSession();
+  const user = setSessionState(data?.session || null);
+  if (!user) {
+    const err = new Error("Sign in first before linking an additional provider.");
+    err.code = "auth/requires-recent-login";
+    throw err;
+  }
+  const provider = providerId === "google.com" ? "google" : "github";
+  const { error } = await client.auth.linkIdentity({
+    provider,
+    options: {
+      redirectTo: buildRedirectUrl(),
+      ...(provider === "github" ? { scopes: "read:user user:email" } : {})
+    }
+  });
+  if (error) {
+    const msg = /already exists|already linked|conflict/i.test(error.message || "")
+      ? `This ${provider === "github" ? "GitHub" : "Google"} identity is already linked to another OpenLib account.`
+      : (error.message || `Could not link ${provider}`);
+    throw new Error(msg);
+  }
+  return user;
+}
+
+export async function unlinkProviderFromCurrentUser(providerId) {
+  const client = await initSupabaseClient();
+  const { data } = await client.auth.getSession();
+  const identities = data?.session?.user?.identities || [];
+  if (identities.length <= 1) {
+    throw new Error("Cannot unlink your only remaining sign-in method.");
+  }
+  const targetName = providerId === "google.com" ? "google" : "github";
+  const match = identities.find((i) => i.provider === targetName);
+  if (!match) {
+    throw new Error("That provider is not linked on the active Supabase session.");
+  }
+  const { error } = await client.auth.unlinkIdentity(match);
+  if (error) throw new Error(error.message || "Could not unlink provider");
+  const { data: refreshed } = await client.auth.getSession();
+  return setSessionState(refreshed?.session || null);
 }
 
 export async function signOutUser() {

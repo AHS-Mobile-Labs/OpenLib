@@ -24,7 +24,7 @@ function tablerIconImg(name, cls = "ui-icon") {
   return `<img class="${escAttr(cls)}" src="/assets/tabler-icons-3.44.0/icons/outline/${escAttr(name)}.svg" alt="" width="16" height="16" aria-hidden="true">`;
 }
 
-function renderSiteHeader({ activeNav = "explore", totalApps = null } = {}) {
+function renderSiteHeader({ activeNav = "explore", totalApps = null, config = {} } = {}) {
   const navItems = [
     { id: "explore", href: "/", label: "Explore", icon: tablerIconImg("home") },
     { id: "rankings", href: "/rankings", label: "Rankings", icon: tablerIconImg("trophy"), domId: "ranking-nav-link" },
@@ -71,8 +71,11 @@ function renderSiteHeader({ activeNav = "explore", totalApps = null } = {}) {
           <div class="auth-dropdown" id="auth-dropdown" role="menu">
             <div id="auth-content">
               <button type="button" class="auth-dropdown-item" id="google-signin-btn" role="menuitem">
-                ${tablerIconImg("user")} Sign in with Google
-              </button>
+                ${tablerIconImg("user")} Continue with Google
+              </button>${config?.githubOAuthEnabled ? `
+              <button type="button" class="auth-dropdown-item" id="github-signin-btn" role="menuitem">
+                <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5"/></svg> Continue with GitHub
+              </button>` : ""}
             </div>
           </div>
         </div>
@@ -108,7 +111,8 @@ function renderSiteHeader({ activeNav = "explore", totalApps = null } = {}) {
       </nav>
 
       <div class="drawer-section" id="drawer-auth-section">
-        <button type="button" class="btn btn-secondary" id="drawer-google-signin-btn">${tablerIconImg("user")} Sign in with Google</button>
+        <button type="button" class="btn btn-secondary" id="drawer-google-signin-btn">${tablerIconImg("user")} Continue with Google</button>${config?.githubOAuthEnabled ? `
+        <button type="button" class="btn btn-secondary" id="drawer-github-signin-btn"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5"/></svg> Continue with GitHub</button>` : ""}
         <button type="button" class="btn btn-secondary" id="drawer-signout-btn" hidden>${tablerIconImg("logout")} Sign out</button>
       </div>
 
@@ -172,6 +176,7 @@ function renderDocumentShell({
     supabaseUrl: config?.supabaseUrl || "",
     supabaseAnonKey: config?.supabaseAnonKey || "",
     authBackend: config?.authBackend || "supabase",
+    githubOAuthEnabled: Boolean(config?.githubOAuthEnabled),
     siteUrl
   };
   const configScript = (config?.supabaseUrl && config?.supabaseAnonKey)
@@ -226,7 +231,7 @@ function renderDocumentShell({
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
-  ${renderSiteHeader({ activeNav, totalApps })}
+  ${renderSiteHeader({ activeNav, totalApps, config })}
   <main id="main-content">
     ${mainHtml}
   </main>

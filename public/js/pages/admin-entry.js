@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import {
   escHtml,
   escAttr,
@@ -607,8 +607,8 @@ initPageShell(() => {
   onAuthChange(async (auth) => {
     if (!auth.authReady) return;
     if (!auth.user) {
-      root.innerHTML = `<section class="surface-panel empty-state"><h1>Sign in required</h1><p class="muted-note">Sign in with your moderator or administrator account to access this workspace.</p><button type="button" class="btn btn-primary" id="adm-signin-btn">Sign in with Google</button></section>`;
-      root.querySelector("#adm-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+      root.innerHTML = `<section class="surface-panel empty-state"><h1>Sign in required</h1><p class="muted-note">Sign in with your moderator or administrator account to access this workspace.</p><div style="display:flex;justify-content:center">${renderSignInButtonsHtml()}</div></section>`;
+      bindSignInButtons(root);
       return;
     }
     try {

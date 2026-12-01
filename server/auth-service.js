@@ -229,14 +229,33 @@ function createAuthService(deps = {}) {
       loadFollowCounts(serviceClient, authUser.id)
     ]);
 
+    const authProviders = (authUser?.identities || [])
+      .map((i) => (i.provider === "google" ? "google.com" : i.provider === "github" ? "github.com" : null))
+      .filter(Boolean);
+
+    if (authProviders.length === 1 && authProviders[0] === "github.com" && !config?.githubOAuthEnabled) {
+      throw new HttpError(403, "GitHub authentication is currently disabled");
+    }
+
     if (!bundle.profile || !bundle.userRecord) {
       throw new HttpError(403, "Account is not provisioned for OpenLib access");
     }
 
     const nowIso = new Date().toISOString();
+    const updateFields = { last_login_at: nowIso, updated_at: nowIso };
+    // Preserve primary_provider & legacy aliases; only expand/sync linked_providers from verified authUser.identities on this UUID
+    if (authProviders.length > 0) {
+      const mergedProviders = [...new Set(authProviders)];
+      const existingProviders = Array.isArray(bundle.userRecord.linked_providers) ? bundle.userRecord.linked_providers : [];
+      if (JSON.stringify(mergedProviders) !== JSON.stringify(existingProviders)) {
+        updateFields.linked_providers = mergedProviders;
+        bundle.userRecord.linked_providers = mergedProviders;
+      }
+    }
+
     await serviceClient
       .from("user_records")
-      .update({ last_login_at: nowIso, updated_at: nowIso })
+      .update(updateFields)
       .eq("profile_id", authUser.id);
 
     bundle.userRecord.last_login_at = nowIso;
@@ -451,9 +470,164 @@ function createAuthService(deps = {}) {
     return { ok: true, profile: data };
   }
 
+  /**
+   * Explicitly provision an isolated profile & user_record strictly for authUser.id.
+   * Policy: Never merge or attach accounts by matching email; never touch quarantined legacy accounts.
+   */
+  async function provisionOAuthUser(req, config) {
+    const { authUser } = await authenticateRequest(req, config);
+    const serviceClient = makeServiceClient(config);
+    const bundle = await loadServerIdentityBundle(serviceClient, authUser.id);
+
+    const authProviders = (authUser?.identities || [])
+      .map((i) => (i.provider === "google" ? "google.com" : i.provider === "github" ? "github.com" : null))
+      .filter(Boolean);
+    const primaryProvider = authProviders[0] || (authUser.app_metadata?.provider === "github" ? "github.com" : "google.com");
+
+    if (primaryProvider === "github.com" && !config?.githubOAuthEnabled) {
+      throw new HttpError(403, "GitHub authentication is currently disabled");
+    }
+
+    if (bundle.profile && bundle.userRecord) {
+      return getAuthenticatedSession(req, config);
+    }
+
+    const nowIso = new Date().toISOString();
+    const displayName = String(
+      authUser.user_metadata?.full_name
+      || authUser.user_metadata?.name
+      || authUser.user_metadata?.user_name
+      || "OpenLib User"
+    ).trim().slice(0, 100);
+    const photoUrl = String(authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || "").trim();
+    const email = String(authUser.email || "").trim().toLowerCase();
+    const emailVerified = Boolean(authUser.email_confirmed_at);
+
+    if (!bundle.profile) {
+      const { error: pErr } = await serviceClient.from("profiles").insert({
+        id: authUser.id,
+        display_name: displayName,
+        email,
+        email_verified: emailVerified,
+        photo_url: photoUrl,
+        created_at: nowIso,
+        updated_at: nowIso
+      });
+      if (pErr) throw new HttpError(500, `Failed to provision profile: ${pErr.message}`);
+    }
+
+    if (!bundle.userRecord) {
+      const { error: uErr } = await serviceClient.from("user_records").insert({
+        profile_id: authUser.id,
+        primary_provider: primaryProvider,
+        linked_providers: authProviders.length ? [...new Set(authProviders)] : [primaryProvider],
+        role: "user",
+        verified: false,
+        team_account: false,
+        last_login_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso
+      });
+      if (uErr) throw new HttpError(500, `Failed to provision user record: ${uErr.message}`);
+    }
+
+    return getAuthenticatedSession(req, config);
+  }
+
+  /**
+   * Explicit authenticated confirmation before client calls Supabase linkIdentity().
+   */
+  async function confirmLinkIntent(req, config, body = {}) {
+    const provider = String(body.provider || "").trim();
+    if (provider !== "google.com" && provider !== "github.com") {
+      throw new HttpError(400, "Unsupported identity provider");
+    }
+    if (body.confirmed !== true) {
+      throw new HttpError(400, "Explicit account linking confirmation is required");
+    }
+    if (provider === "github.com" && !config?.githubOAuthEnabled) {
+      throw new HttpError(403, "GitHub OAuth is currently disabled");
+    }
+
+    const { authUser } = await authenticateRequest(req, config);
+    const serviceClient = makeServiceClient(config);
+    const bundle = await loadServerIdentityBundle(serviceClient, authUser.id);
+    if (!bundle.userRecord) {
+      throw new HttpError(403, "Account is not provisioned");
+    }
+
+    const existing = new Set([
+      ...(Array.isArray(bundle.userRecord.linked_providers) ? bundle.userRecord.linked_providers : []),
+      ...(authUser.identities || []).map((i) => (i.provider === "google" ? "google.com" : i.provider === "github" ? "github.com" : null)).filter(Boolean)
+    ]);
+    if (existing.has(provider)) {
+      throw new HttpError(409, `${provider === "github.com" ? "GitHub" : "Google"} is already linked to this account`);
+    }
+
+    return {
+      ok: true,
+      provider,
+      confirmedForUid: authUser.id,
+      primaryProviderPreserve: bundle.userRecord.primary_provider
+    };
+  }
+
+  /**
+   * Server validation & state sync when unlinking a secondary provider.
+   * Refuses removing the user's sole remaining identity; preserves UUID, role, and aliases.
+   */
+  async function unlinkSecondaryIdentity(req, config, body = {}) {
+    const provider = String(body.provider || "").trim();
+    if (provider !== "google.com" && provider !== "github.com") {
+      throw new HttpError(400, "Unsupported identity provider");
+    }
+    if (body.confirmed !== true) {
+      throw new HttpError(400, "Explicit unlink confirmation is required");
+    }
+
+    const { authUser } = await authenticateRequest(req, config);
+    const serviceClient = makeServiceClient(config);
+    const bundle = await loadServerIdentityBundle(serviceClient, authUser.id);
+    if (!bundle.userRecord) {
+      throw new HttpError(403, "Account is not provisioned");
+    }
+
+    const current = [...new Set([
+      ...(Array.isArray(bundle.userRecord.linked_providers) ? bundle.userRecord.linked_providers : []),
+      bundle.userRecord.primary_provider
+    ].filter((p) => p === "google.com" || p === "github.com"))];
+
+    if (current.length <= 1) {
+      throw new HttpError(400, "Cannot unlink your only remaining sign-in method");
+    }
+    if (!current.includes(provider)) {
+      throw new HttpError(404, "Provider is not linked to this account");
+    }
+
+    const remaining = current.filter((p) => p !== provider);
+    const nextPrimary = bundle.userRecord.primary_provider === provider
+      ? remaining[0]
+      : bundle.userRecord.primary_provider;
+
+    const { error } = await serviceClient
+      .from("user_records")
+      .update({
+        linked_providers: remaining,
+        primary_provider: nextPrimary,
+        updated_at: new Date().toISOString()
+      })
+      .eq("profile_id", authUser.id);
+    if (error) throw new HttpError(500, `Failed to update linked providers: ${error.message}`);
+
+    return { ok: true, linkedProviders: remaining, primaryProvider: nextPrimary };
+  }
+
   return {
     authenticateRequest,
     getAuthenticatedSession,
+    provisionOAuthUser,
+    confirmLinkIntent,
+    unlinkSecondaryIdentity,
     resolveUidProfile,
     checkAdminAuthorization,
     listAdminUsers,

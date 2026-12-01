@@ -67,6 +67,7 @@ function buildHeadMetadataHtml(meta, config) {
     supabaseUrl: config?.supabaseUrl || "",
     supabaseAnonKey: config?.supabaseAnonKey || "",
     authBackend: config?.authBackend || "supabase",
+    githubOAuthEnabled: Boolean(config?.githubOAuthEnabled),
     siteUrl
   };
   const configScript = (config?.supabaseUrl && config?.supabaseAnonKey)

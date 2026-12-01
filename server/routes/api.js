@@ -39,6 +39,23 @@ function createApiRouter({
       return true;
     }
 
+    if (pathname === "/api/auth/provision" && req.method === "POST") {
+      sendJson(res, 200, await authService.provisionOAuthUser(req, config));
+      return true;
+    }
+
+    if (pathname === "/api/auth/identities/link-intent" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await authService.confirmLinkIntent(req, config, body));
+      return true;
+    }
+
+    if (pathname === "/api/auth/identities/unlink" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await authService.unlinkSecondaryIdentity(req, config, body));
+      return true;
+    }
+
     if (pathname === "/api/auth/resolve-uid" && req.method === "GET") {
       sendJson(res, 200, await authService.resolveUidProfile(req, config, reqUrl.searchParams.get("uid")));
       return true;

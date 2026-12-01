@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, getAuthState, onAuthChange, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, getAuthState, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { escHtml, escAttr, iconImg, formatShortDate, showToast } from "/js/core/utils.js";
 
 const ROLE_ORDER = ["user", "contributor", "maintainer", "openlib-team", "admin"];
@@ -35,9 +35,9 @@ initPageShell(() => {
         <div class="roles-account-placeholder">
           <h2>Your Role Progress</h2>
           <p class="muted-note">Sign in to inspect your current tier, reputation, and submit a Maintainer or OpenLib Team application.</p>
-          <button type="button" class="btn btn-primary" id="roles-signin-btn">${iconImg("user")} Sign in with Google</button>
+          ${renderSignInButtonsHtml()}
         </div>`;
-      panel.querySelector("#roles-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+      bindSignInButtons(panel);
       return;
     }
 

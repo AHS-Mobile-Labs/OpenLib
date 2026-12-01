@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { escHtml, escAttr, iconImg, openConfirmDialog, showToast } from "/js/core/utils.js";
 
 const PERMISSION_LABELS = [
@@ -227,8 +227,8 @@ initPageShell(() => {
   onAuthChange(async (auth) => {
     if (!auth.authReady) return;
     if (!auth.user) {
-      root.innerHTML = `<section class="surface-panel empty-state"><h1>Sign in required</h1><button type="button" class="btn btn-primary" id="tm-signin-btn">Sign in with Google</button></section>`;
-      root.querySelector("#tm-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+      root.innerHTML = `<section class="surface-panel empty-state"><h1>Sign in required</h1><div style="display:flex;justify-content:center">${renderSignInButtonsHtml()}</div></section>`;
+      bindSignInButtons(root);
       return;
     }
     try {

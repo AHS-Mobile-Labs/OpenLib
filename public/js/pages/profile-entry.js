@@ -1,5 +1,6 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, refreshAuthSession, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, onAuthChange, refreshAuthSession, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
+import { isGitHubAuthEnabled, linkProviderToCurrentUser, unlinkProviderFromCurrentUser } from "/js/core/supabase-facade.js";
 import {
   escHtml,
   escAttr,
@@ -8,6 +9,7 @@ import {
   formatShortDate,
   openDialog,
   closeDialog,
+  openConfirmDialog,
   showToast
 } from "/js/core/utils.js";
 
@@ -145,9 +147,9 @@ initPageShell(() => {
         <section class="surface-panel empty-state">
           <h1>Sign in to view your profile</h1>
           <p class="muted-note">Manage saved software, submissions, edit requests, and organizations with your OpenLib account.</p>
-          <button type="button" class="btn btn-primary" id="profile-signin-btn">${iconImg("user")} Sign in with Google</button>
+          <div style="display:flex;justify-content:center">${renderSignInButtonsHtml()}</div>
         </section>`;
-      root.querySelector("#profile-signin-btn")?.addEventListener("click", handleGoogleSignIn);
+      bindSignInButtons(root);
       return;
     }
 
@@ -200,6 +202,17 @@ initPageShell(() => {
     let isFollowing = Boolean(followRes?.following);
     const prefCats = record.preferences?.categories || [];
     const prefPlats = record.preferences?.platforms || [];
+    const activeProviders = new Set(
+      Array.isArray(record.linkedProviders) && record.linkedProviders.length
+        ? record.linkedProviders
+        : (auth.user?.providerData || []).map((p) => p?.providerId).filter(Boolean)
+    );
+    const primaryProvider = record.provider || record.primaryProvider || auth.user?.providerId || "";
+    const githubAllowed = isGitHubAuthEnabled();
+    const identityRows = [
+      { id: "google.com", label: "Google", enabled: true },
+      { id: "github.com", label: "GitHub", enabled: githubAllowed || activeProviders.has("github.com") }
+    ];
 
     root.innerHTML = `
       <header class="surface-panel profile-header-card">
@@ -278,6 +291,39 @@ initPageShell(() => {
               <button type="submit" class="btn btn-primary btn-sm">Save Preferences</button>
             </div>
           </form>
+        </section>
+
+        <section class="surface-panel" aria-labelledby="profile-identities-heading">
+          <div class="section-head-row">
+            <div>
+              <h2 id="profile-identities-heading" class="section-heading">Connected Sign-in Methods</h2>
+              <p class="muted-note">Account linking is explicit and never merges accounts by email. Your OpenLib UUID and roles remain unchanged.</p>
+            </div>
+          </div>
+          <div class="entity-list" id="profile-identities-list">
+            ${identityRows.map((p) => {
+              const linked = activeProviders.has(p.id);
+              const isPrimary = primaryProvider === p.id;
+              const isSole = linked && activeProviders.size <= 1;
+              return `
+                <div class="entity-row" data-provider-row="${escAttr(p.id)}">
+                  <div class="entity-row-main">
+                    ${iconImg(p.id === "github.com" ? "shield-check" : "user")}
+                    <div class="entity-row-text">
+                      <span class="entity-row-title">${escHtml(p.label)}</span>
+                      <span class="entity-row-meta">${linked ? (isPrimary ? "Primary identity · Active" : "Secondary linked identity") : (p.enabled ? "Not connected" : "Disabled on this environment")}</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="badge-pill${linked ? " badge-verified" : ""}">${linked ? (isPrimary ? "Primary" : "Connected") : "Not connected"}</span>
+                    ${!linked && p.enabled ? `<button type="button" class="btn btn-secondary btn-sm profile-link-provider-btn" data-provider="${escAttr(p.id)}">Link ${escHtml(p.label)}</button>` : ""}
+                    ${linked && !isSole ? `<button type="button" class="btn btn-secondary btn-sm profile-unlink-provider-btn" data-provider="${escAttr(p.id)}">Unlink</button>` : ""}
+                    ${linked && isSole ? `<span class="mono-caption">Required method</span>` : ""}
+                  </div>
+                </div>`;
+            }).join("")}
+          </div>
+          <p id="profile-identities-msg" class="form-msg" hidden style="margin-top:10px"></p>
         </section>` : ""}
 
       <section class="surface-panel" aria-labelledby="profile-orgs-heading">
@@ -419,8 +465,82 @@ initPageShell(() => {
       });
     });
 
+    root.querySelectorAll(".profile-link-provider-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const provider = btn.dataset.provider || "";
+        const label = provider === "github.com" ? "GitHub" : "Google";
+        const msg = root.querySelector("#profile-identities-msg");
+        if (msg) msg.hidden = true;
+        const ok = await openConfirmDialog(
+          `Link ${label} account`,
+          `Explicitly link a ${label} identity to this OpenLib profile? Your primary provider, Supabase UUID, aliases, and permissions will remain intact. Duplicate ${label} accounts already bound to another profile will be rejected.`,
+          { confirmLabel: `Confirm & Link ${label}` }
+        );
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          await apiFetch("/api/auth/identities/link-intent", {
+            method: "POST",
+            body: { provider, confirmed: true },
+            requireAuth: true
+          });
+          await linkProviderToCurrentUser(provider);
+          showToast(`Redirecting to link ${label}...`);
+        } catch (err) {
+          btn.disabled = false;
+          if (msg) {
+            msg.hidden = false;
+            msg.className = "form-msg error";
+            msg.textContent = err?.message || `Could not link ${label}.`;
+          }
+          showToast(err?.message || `Could not link ${label}.`);
+        }
+      });
+    });
+
+    root.querySelectorAll(".profile-unlink-provider-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const provider = btn.dataset.provider || "";
+        const label = provider === "github.com" ? "GitHub" : "Google";
+        const msg = root.querySelector("#profile-identities-msg");
+        if (msg) msg.hidden = true;
+        const ok = await openConfirmDialog(
+          `Unlink ${label} account`,
+          `Remove ${label} as a sign-in method for this OpenLib account? At least one active identity will remain connected and no profile data or permissions will be altered.`,
+          { confirmLabel: `Unlink ${label}`, danger: true }
+        );
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          await unlinkProviderFromCurrentUser(provider);
+          await apiFetch("/api/auth/identities/unlink", {
+            method: "POST",
+            body: { provider, confirmed: true },
+            requireAuth: true
+          });
+          await refreshAuthSession();
+          showToast(`${label} unlinked`);
+        } catch (err) {
+          btn.disabled = false;
+          if (msg) {
+            msg.hidden = false;
+            msg.className = "form-msg error";
+            msg.textContent = err?.message || `Could not unlink ${label}.`;
+          }
+          showToast(err?.message || `Could not unlink ${label}.`);
+        }
+      });
+    });
+
     root.querySelector("#profile-follow-btn")?.addEventListener("click", async (e) => {
-      if (!auth.user) { handleGoogleSignIn(); return; }
+      if (!auth.user) {
+        const body = openDialog("Sign in to follow contributors", `
+          <p class="muted-note" style="margin-bottom:14px">Sign in with your OpenLib account to follow this contributor.</p>
+          ${renderSignInButtonsHtml()}
+        `);
+        bindSignInButtons(body);
+        return;
+      }
       const btn = e.currentTarget;
       btn.disabled = true;
       try {

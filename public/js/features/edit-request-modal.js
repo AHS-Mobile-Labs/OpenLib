@@ -1,5 +1,5 @@
 import { escHtml, escAttr, openDialog, closeDialog, showToast } from "/js/core/utils.js";
-import { apiFetch, getAuthState, handleGoogleSignIn } from "/js/core/auth.js";
+import { apiFetch, getAuthState, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { uploadLogoToStorage, uploadScreenshotToStorage } from "/js/core/supabase-facade.js";
 
 const PLATFORMS = ["Linux", "Windows", "macOS", "Android", "iOS", "Web"];
@@ -63,10 +63,10 @@ export async function openEditRequestModal(app, { onSubmitted } = {}) {
   const { user } = getAuthState();
   if (!user) {
     const body = openDialog("Sign in to suggest an edit", `
-      <p class="muted-note" style="margin-bottom:14px">Sign in with Google to propose improvements, fix links, or update release details.</p>
-      <button type="button" class="btn btn-primary" id="er-signin-cta">Sign in with Google</button>
+      <p class="muted-note" style="margin-bottom:14px">Sign in to propose improvements, fix links, or update release details.</p>
+      ${renderSignInButtonsHtml()}
     `);
-    body?.querySelector("#er-signin-cta")?.addEventListener("click", handleGoogleSignIn);
+    bindSignInButtons(body);
     return;
   }
 
