@@ -1301,7 +1301,7 @@ function renderGrid(list) {
           <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
         </svg>
         <h3>No apps found</h3>
-        <p>Try a different search term or category, or run <code>seedApps()</code> in the console to add initial data.</p>
+        <p>Try a different search term or clear your active category filters.</p>
       </div>`;
     recordPerfSample("renderGrid", started, { visible: 0, total: 0 });
     return;

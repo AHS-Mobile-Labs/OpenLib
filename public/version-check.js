@@ -111,8 +111,7 @@ async function fetchLatestDeployTimestamp() {
     fetchManifestDeployTimestamp(),
     fetchStampedScriptDeployTimestamp()
   ]);
-  if (manifestTs || scriptTs) return Math.max(manifestTs, scriptTs);
-  return fetchFirestoreDeployTimestamp();
+  return Math.max(manifestTs, scriptTs, 0);
 }
 
 async function fetchManifestDeployTimestamp() {
@@ -139,10 +138,6 @@ async function fetchStampedScriptDeployTimestamp() {
   } catch (_) {
     return 0;
   }
-}
-
-async function fetchFirestoreDeployTimestamp() {
-  return 0;
 }
 
 function showUpdateBanner(remoteTs) {

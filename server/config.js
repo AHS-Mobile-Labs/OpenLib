@@ -84,6 +84,7 @@ function loadConfig(env = process.env, options = {}) {
     authBackend,
     siteUrl: String(env.OPENLIB_SITE_URL || "https://www.openlib.online").trim().replace(/\/+$/, ""),
     allowedOrigins: parseOrigins(env.OPENLIB_ALLOWED_ORIGINS),
+    adsEnabled: String(env.OPENLIB_ADS_ENABLED || "").trim().toLowerCase() === "true",
     supabaseUrl,
     supabaseAnonKey,
     serviceRoleKey,

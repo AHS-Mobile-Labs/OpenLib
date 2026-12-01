@@ -325,7 +325,7 @@ test("Stage H SEO metadata, structured data, sitemap, robots.txt, public pages, 
     assert.match(sitemap, /<urlset[\s>]/);
     assert.match(sitemap, /https:\/\/www\.openlib\.online\//);
 
-    for (const staticPath of ["/docs/", "/docs/getting-started", "/privacy.txt", "/terms.txt", "/manifest.webmanifest", "/version.json", "/vendor/supabase.js", "/app/bitwarden"]) {
+    for (const staticPath of ["/docs/", "/docs/getting-started", "/privacy.txt", "/terms.txt", "/manifest.webmanifest", "/version.json", "/vendor/supabase.js", "/app/alpha-editor"]) {
       const r = await fetch(`${srv.baseUrl}${staticPath}`);
       assert.equal(r.status, 200, `Expected 200 for ${staticPath}, got ${r.status}`);
       assert.equal(r.headers.get("x-content-type-options"), "nosniff");
