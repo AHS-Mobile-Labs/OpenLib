@@ -115,7 +115,8 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
           siteUrl
         }));
       }
-      return sendPageModel(res, renderAppPage({ app, appId, subView, siteUrl }));
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderAppPage({ app, appId, subView, apps, siteUrl }));
     }
 
     const appMatch = pathname.match(/^\/app\/([^/]+)$/);
@@ -139,7 +140,8 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
           siteUrl
         }));
       }
-      return sendPageModel(res, renderAppPage({ app, appId, siteUrl }));
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderAppPage({ app, appId, apps, siteUrl }));
     }
 
     if (pathname.startsWith("/category/")) {
@@ -179,11 +181,13 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
 
     if (pathname === "/trending") {
       const { apps } = await seoService.getPublicApps(config);
-      return sendPageModel(res, renderTrendingPage({ apps, siteUrl }));
+      const period = reqUrl.searchParams.get("period") || "week";
+      return sendPageModel(res, renderTrendingPage({ apps, period, siteUrl }));
     }
 
     if (pathname === "/roles") {
-      return sendPageModel(res, renderRolesPage({ siteUrl }));
+      const { apps } = await seoService.getPublicApps(config);
+      return sendPageModel(res, renderRolesPage({ apps, siteUrl }));
     }
 
     if (pathname === "/team") {
