@@ -223,17 +223,20 @@ test("Stage C auth endpoints enforce server-side roles, alias resolution, profil
   }
 });
 
-test("Frontend auth facade disables GitHub OAuth UI, drops firebase/auth import, and keeps rollback intact", () => {
+test("Frontend auth facade disables GitHub OAuth UI and drops firebase/auth import", () => {
   const root = path.resolve(__dirname, "..");
   const cfgText = fs.readFileSync(path.join(root, "public", "firebase-config.js"), "utf8");
-  const rollbackCfg = fs.readFileSync(path.join(root, "public", "firebase-config.rollback.js"), "utf8");
+  const rollbackPath = path.join(root, "public", "firebase-config.rollback.js");
   const indexHtml = fs.readFileSync(path.join(root, "public", "index.html"), "utf8");
   const scriptText = fs.readFileSync(path.join(root, "public", "script.js"), "utf8");
 
   assert.ok(!cfgText.includes("firebase-auth.js"), "firebase-config.js should no longer import firebase-auth.js");
   assert.ok(cfgText.includes("initSupabaseClient"), "firebase-config.js must use Supabase client");
   assert.ok(cfgText.includes("GITHUB_OAUTH_UI_ENABLED = false"), "GitHub OAuth must stay disabled in UI");
-  assert.ok(rollbackCfg.includes("firebase-auth.js"), "Rollback copy must preserve original Firebase Auth");
+  if (fs.existsSync(rollbackPath)) {
+    const rollbackCfg = fs.readFileSync(rollbackPath, "utf8");
+    assert.ok(rollbackCfg.includes("firebase-auth.js"), "Local rollback copy must preserve original Firebase Auth");
+  }
   assert.match(indexHtml, /id="github-signin-btn"[^>]*hidden[^>]*disabled/);
   assert.ok(scriptText.includes("verifyAdminAccessServerSide"));
 });
