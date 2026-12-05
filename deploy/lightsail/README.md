@@ -18,7 +18,7 @@ health checks fail after the swap, the script exchanges the directories back
 and reloads the previous process. No database migration is part of deployment.
 
 The workflow validates on release-branch pushes. Deployment requires
-`PRODUCTION_DEPLOY_V2_READY=true` **and** either a manual workflow dispatch or
+`PRODUCTION_DEPLOY_V2_READY=atomic-v2` **and** either a manual workflow dispatch or
 `PRODUCTION_AUTO_DEPLOY=true`. Keep the readiness variable unset until the
 root-owned v2 script and its narrow Nginx test privilege are installed and
 verified. The existing auto-deploy gate remains in place.

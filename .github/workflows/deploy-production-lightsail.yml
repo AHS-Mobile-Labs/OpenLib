@@ -42,7 +42,7 @@ jobs:
   deploy:
     if: >-
       github.ref == 'refs/heads/release/lightsail-production' &&
-      vars.PRODUCTION_DEPLOY_V2_READY == 'true' &&
+      vars.PRODUCTION_DEPLOY_V2_READY == 'atomic-v2' &&
       (github.event_name == 'workflow_dispatch' || vars.PRODUCTION_AUTO_DEPLOY == 'true')
     needs: validate
     runs-on: ubuntu-latest
