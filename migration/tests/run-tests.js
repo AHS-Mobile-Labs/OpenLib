@@ -6,6 +6,8 @@ const path = require("path");
 const { decodeFirestoreValue, decodeRawDocument, parseIsoTimestamp } = require("../lib/firestore-decoder");
 const { buildDryRunIdentityPlan, uuidv5 } = require("../lib/uid-mapper");
 const { detectFormatFromMagicBytes, sanitizeSvg, IMAGE_PROFILES } = require("../image-optimizer-service");
+const backupRoot = process.env.OPENLIB_MIGRATION_TEST_BACKUP_ROOT || "/home/Linox/OpenLib-Migration-Backup";
+const hasPrivateBackup = fs.existsSync(path.join(backupRoot, "authentication", "authentication-users.json"));
 
 // ── 1. Firestore Type Decoder Tests ──────────────────────────────────────────
 test("decodes all Firestore REST value types without silent truncation", () => {
@@ -98,9 +100,11 @@ test("detects PNG, JPEG, WEBP, ICO, SVG from magic bytes and blocks malicious SV
 });
 
 // ── 4. Polymorphic Ownership, Anonymous Opens & Storage URL Mapping Tests ────
-test("ETL handles polymorphic ownership, anonymous opens, review_comments, and duplicate detection", () => {
+test("ETL handles polymorphic ownership, anonymous opens, review_comments, and duplicate detection", {
+  skip: hasPrivateBackup ? false : "Private migration backup is unavailable"
+}, () => {
   const { runEtlDryRun } = require("../etl-dry-run");
-  const { transformed, summary } = runEtlDryRun({ writeOutput: false });
+  const { transformed, summary } = runEtlDryRun({ backupRoot, writeOutput: false });
 
   // Polymorphic ownership distribution
   const orgOwned = transformed.apps.filter((a) => a.owner_type === "organization");
@@ -163,9 +167,10 @@ test("SQL migrations follow strict sequential order and enable RLS on every tabl
 });
 
 // ── 5. Dry-Run Schema Integrity Against Real Backup (Read-Only Check) ────────
-test("ETL dry-run summary shows zero errors and 658 source docs mapped cleanly", () => {
-  const summaryPath = "/home/Linox/OpenLib-Migration-Backup/etl-dry-run/etl-dry-run-summary.json";
-  if (!fs.existsSync(summaryPath)) return;
+const summaryPath = path.join(backupRoot, "etl-dry-run", "etl-dry-run-summary.json");
+test("ETL dry-run summary shows zero errors and 658 source docs mapped cleanly", {
+  skip: fs.existsSync(summaryPath) ? false : "Private migration summary is unavailable"
+}, () => {
   const summary = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
   assert.equal(summary.databaseWritesExecuted, 0);
   assert.equal(summary.errors.length, 0);
