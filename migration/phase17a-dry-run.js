@@ -47,6 +47,43 @@ function deepRewriteValue(val, urlRewriter) {
   return val;
 }
 
+function createMediaUrlRewriter({ quarantinedByObject, cleanMediaByObject,
+  quarantinedMediaUrlRefs, missingMediaUrlRefs, blockedInsecureMediaUrlRefs }) {
+  return (url, refContext) => {
+    let objPath = extractFirebaseObjectPath(url);
+    if (!objPath && typeof url === "string") {
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "http:") {
+          const source = `${parsed.origin}${parsed.pathname}`;
+          parsed.protocol = "https:";
+          objPath = extractFirebaseObjectPath(parsed.href);
+          if (objPath) {
+            blockedInsecureMediaUrlRefs.push({
+              ...refContext, objectName: objPath,
+              source,
+              action: "blocked_insecure_firebase_reference",
+              quarantinedObject: quarantinedByObject.has(objPath)
+            });
+            return "";
+          }
+        }
+      } catch { /* Non-URL strings are ordinary source data. */ }
+    }
+    if (!objPath) return url;
+    if (quarantinedByObject.has(objPath)) {
+      quarantinedMediaUrlRefs.push({ ...refContext, objectName: objPath, originalUrl: url, action: "cleared_to_empty_or_marked_quarantined" });
+      return "";
+    }
+    const cleanHit = cleanMediaByObject.get(objPath);
+    if (!cleanHit) {
+      missingMediaUrlRefs.push({ ...refContext, objectName: objPath, originalUrl: url });
+      return url;
+    }
+    return cleanHit.plannedPublicUrl;
+  };
+}
+
 async function runPhase17ADryRun({
   backupRoot = DEFAULT_BACKUP_ROOT,
   quarantinePath = DEFAULT_QUARANTINE_PATH,
@@ -205,20 +242,6 @@ async function runPhase17ADryRun({
   }
 
   const cleanMediaByObject = new Map(cleanMediaObjects.map((o) => [o.objectName, o]));
-  const rewriteCleanMediaUrl = (url, refContext) => {
-    const objPath = extractFirebaseObjectPath(url);
-    if (!objPath) return url;
-    if (quarantinedByObject.has(objPath)) {
-      quarantinedMediaUrlRefs.push({ ...refContext, objectName: objPath, originalUrl: url, action: "cleared_to_empty_or_marked_quarantined" });
-      return "";
-    }
-    const cleanHit = cleanMediaByObject.get(objPath);
-    if (!cleanHit) {
-      missingMediaUrlRefs.push({ ...refContext, objectName: objPath, originalUrl: url });
-      return url;
-    }
-    return cleanHit.plannedPublicUrl;
-  };
 
   // Decode all raw Firestore collections
   const rawFiles = fs.readdirSync(rawDir).filter((f) => f.endsWith(".raw.json")).sort();
@@ -238,6 +261,9 @@ async function runPhase17ADryRun({
 
   const quarantinedMediaUrlRefs = [];
   const missingMediaUrlRefs = [];
+  const blockedInsecureMediaUrlRefs = [];
+  const rewriteCleanMediaUrl = createMediaUrlRewriter({ quarantinedByObject, cleanMediaByObject,
+    quarantinedMediaUrlRefs, missingMediaUrlRefs, blockedInsecureMediaUrlRefs });
   const quarantinedRecords = [];
   const conflicts = [];
   const warnings = [];
@@ -977,6 +1003,7 @@ async function runPhase17ADryRun({
       quarantinedMediaObjects,
       mediaValidationIssues,
       quarantinedMediaUrlRefs,
+      blockedInsecureMediaUrlRefs,
       missingMediaUrlRefs
     },
     reconciliation: {
@@ -1107,6 +1134,7 @@ if (require.main === module) {
         schemaErrors: manifest.schemaErrors,
         mediaValidationIssues: manifest.mediaAudit.mediaValidationIssues,
         quarantinedMediaUrlRefs: manifest.mediaAudit.quarantinedMediaUrlRefs,
+        blockedInsecureMediaUrlRefs: manifest.mediaAudit.blockedInsecureMediaUrlRefs,
         missingMediaUrlRefs: manifest.mediaAudit.missingMediaUrlRefs
       }, null, 2));
       if (!manifest.reconciliation.exactMatch658 || manifest.schemaErrors.length > 0 || manifest.mediaAudit.mediaValidationIssues.length > 0) {
@@ -1119,4 +1147,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { runPhase17ADryRun };
+module.exports = { runPhase17ADryRun, createMediaUrlRewriter };

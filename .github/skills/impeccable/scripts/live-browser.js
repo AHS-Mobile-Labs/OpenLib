@@ -40,7 +40,7 @@
         !['localhost', '127.0.0.1'].includes(source.hostname) ||
         source.pathname !== '/live.js' ||
         !Number.isInteger(port) || port < 1 || port > 65535 ||
-        source.port !== String(port)) throw new Error('Invalid live helper origin');
+        (source.port || '80') !== String(port)) throw new Error('Invalid live helper origin');
     LIVE_ORIGIN = source.origin;
   } catch {
     window.__IMPECCABLE_LIVE_INIT__ = false;

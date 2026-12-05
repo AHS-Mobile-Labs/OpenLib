@@ -34,6 +34,8 @@ jobs:
         run: npm run test:phase16
       - name: Run migration unit tests
         run: npm run test:migration
+      - name: Test atomic deployment and rollback helper
+        run: python3 -m unittest discover -s deploy/lightsail/tests -v
       - name: Install locked Firebase Functions dependencies
         run: npm ci --prefix functions --no-audit --no-fund
       - name: Run Firebase Functions tests

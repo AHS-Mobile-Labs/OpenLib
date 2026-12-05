@@ -36,4 +36,9 @@ test("live helper accepts only the exact loopback script origin and port", () =>
   assert.equal(valid.window.__IMPECCABLE_LIVE_INIT__, false);
   assert.equal(valid.errors.length, 1);
   assert.match(valid.errors[0], /session\.js was not loaded/);
+  const defaultHttpPort = attempt("http://localhost/live.js", 80);
+  assert.equal(defaultHttpPort.errors.length, 1);
+  assert.match(defaultHttpPort.errors[0], /session\.js was not loaded/);
+  const mismatchedDefaultPort = attempt("http://localhost/live.js", 8080);
+  assert.deepEqual(mismatchedDefaultPort.errors, []);
 });

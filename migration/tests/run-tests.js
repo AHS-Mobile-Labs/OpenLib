@@ -8,6 +8,7 @@ const { decodeFirestoreValue, decodeRawDocument, parseIsoTimestamp } = require("
 const { buildDryRunIdentityPlan, uuidv5 } = require("../lib/uid-mapper");
 const { detectFormatFromMagicBytes, sanitizeSvg, IMAGE_PROFILES } = require("../image-optimizer-service");
 const { extractFirebaseObjectPath } = require("../lib/firebase-storage-url");
+const { createMediaUrlRewriter } = require("../phase17a-dry-run");
 const backupRoot = process.env.OPENLIB_MIGRATION_TEST_BACKUP_ROOT || "/home/Linox/OpenLib-Migration-Backup";
 const hasPrivateBackup = fs.existsSync(path.join(backupRoot, "authentication", "authentication-users.json"));
 
@@ -116,6 +117,27 @@ test("Firebase Storage URLs require HTTPS, exact hosts and buckets, and a safe o
     `https://firebasestorage.googleapis.com/v0/b/openlib-f7bf1.firebasestorage.app/o/%2e%2e%2Fsecret`,
     `https://firebasestorage.googleapis.com/v0/b/openlib-f7bf1.firebasestorage.app/o/%ZZ`
   ]) assert.equal(extractFirebaseObjectPath(url), null, url);
+});
+
+test("Phase 17A clears and audits insecure Firebase references before import", () => {
+  const quarantinedMediaUrlRefs = [];
+  const missingMediaUrlRefs = [];
+  const blockedInsecureMediaUrlRefs = [];
+  const rewrite = createMediaUrlRewriter({
+    quarantinedByObject: new Map([["logos/quarantined.png", {}]]),
+    cleanMediaByObject: new Map([["logos/clean.png", { plannedPublicUrl: "https://cdn.openlib.online/clean.png" }]]),
+    quarantinedMediaUrlRefs, missingMediaUrlRefs, blockedInsecureMediaUrlRefs
+  });
+  const root = "firebasestorage.googleapis.com/v0/b/openlib-f7bf1.firebasestorage.app/o/";
+  assert.equal(rewrite(`http://${root}logos%2Fquarantined.png?token=do-not-log`, { col: "apps", docId: "fixture" }), "");
+  assert.equal(rewrite(`http://${root}logos%2Fclean.png`, { col: "apps", docId: "fixture" }), "");
+  assert.equal(rewrite(`https://${root}logos%2Fclean.png`, { col: "apps", docId: "fixture" }), "https://cdn.openlib.online/clean.png");
+  assert.equal(blockedInsecureMediaUrlRefs.length, 2);
+  assert.equal(blockedInsecureMediaUrlRefs[0].quarantinedObject, true);
+  assert.equal(blockedInsecureMediaUrlRefs[1].quarantinedObject, false);
+  assert.ok(!JSON.stringify(blockedInsecureMediaUrlRefs).includes("do-not-log"));
+  assert.equal(quarantinedMediaUrlRefs.length, 0);
+  assert.equal(missingMediaUrlRefs.length, 0);
 });
 
 test("synthetic ETL fixture exercises identity and media mapping without private backup files", () => {
