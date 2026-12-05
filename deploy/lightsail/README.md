@@ -1,31 +1,50 @@
-# Lightsail production preflight
+# Lightsail production deployment
 
 Source branch: `release/lightsail-production`. The private server checkout is
 `/var/www/openlib-production`, owned by `openlibprod`, with a mode-600 `.env`.
-Node listens on `127.0.0.1:3200`. Nginx preflight listens on
-`127.0.0.1:8080`, accepts GET/HEAD only, and proxies to Node. It does not
-receive public traffic. The current public IP preview is a separate service.
+Node listens on `127.0.0.1:3200`. The HTTPS Nginx virtual host serves the AWS
+origin, while public DNS still points to Firebase until a separately approved
+cutover.
 
 The root-owned `/home/openlibprod/deploy-production.sh` is the forced command
-for the dedicated GitHub Actions SSH key. It fetches only the release branch,
-requires a clean fast-forward, installs from `package-lock.json`, builds docs,
-reloads PM2, and checks local health. The workflow validates on release-branch
-pushes and skips deployment until manually dispatched or the repository variable
-`PRODUCTION_AUTO_DEPLOY` is set to `true`. Configure the three
-`PRODUCTION_SSH_*` repository secrets before enabling that job.
+for the dedicated GitHub Actions SSH key. Version 2 accepts only
+`deploy-production <40-character SHA>` or `rollback-production <40-character SHA>`.
+It fetches only `release/lightsail-production` and requires the fetched tip to
+equal the SHA already validated by Actions. A new checkout is built in a separate
+directory. Linux `renameat2(RENAME_EXCHANGE)` swaps the built directory with the
+live directory atomically. The prior checkout is kept under
+`/var/www/openlib-rollback-<SHA>-<timestamp>`. If PM2, Nginx, HTTPS, or API
+health checks fail after the swap, the script exchanges the directories back
+and reloads the previous process. No database migration is part of deployment.
+
+The workflow validates on release-branch pushes. Deployment requires
+`PRODUCTION_DEPLOY_V2_READY=true` **and** either a manual workflow dispatch or
+`PRODUCTION_AUTO_DEPLOY=true`. Keep the readiness variable unset until the
+root-owned v2 script and its narrow Nginx test privilege are installed and
+verified. The existing auto-deploy gate remains in place.
+
+Before enabling the deploy job, provision these repository secrets with the
+restricted deployment identity: `PRODUCTION_SSH_HOST`,
+`PRODUCTION_SSH_PRIVATE_KEY`, and `PRODUCTION_SSH_KNOWN_HOSTS`. Do not use the
+administrator's Lightsail login key. On the server, an administrator must
+install the reviewed script as root-owned mode 755 at the forced-command path,
+and grant `openlibprod` only `NOPASSWD: /usr/sbin/nginx -t` through a validated
+sudoers file. `openlibprod` currently has no sudo rights, so the new deploy
+script safely stops before activation until this setup is approved and done.
+
+An operator with the restricted deployment key can request
+`rollback-production <previous-full-SHA>` through the same forced command.
+Rollback requires exactly one retained directory for that SHA, then repeats
+the Nginx, PM2, and HTTPS health checks. Keep retained releases until a separate
+retention policy is approved.
 
 ## Cutover gates
 
-1. Obtain a certificate for `openlib.online` and `www.openlib.online` through
-   Certbot's Cloudflare DNS challenge. A zone-scoped DNS Edit API token is
-   needed; no live A or CNAME record needs to change for this challenge.
-2. Back up the current Nginx site configuration, install
-   `production-nginx.conf`, run `nginx -t`, and open HTTPS in UFW and the
-   Lightsail firewall. Check the origin through a forced DNS resolution before
-   changing Cloudflare records.
-3. Confirm a safe production test account can authenticate and that the
+1. Verify the existing certificate, Nginx virtual host, and HTTPS origin with
+   forced DNS resolution before changing public records.
+2. Confirm the dedicated production test account can authenticate and that the
    Supabase Auth redirect allowlist includes the intended production URL.
-4. Review the existing Cloudflare DNS records and routing, then explicitly
+3. Review the existing Cloudflare DNS records and routing, then explicitly
    approve changes to send `openlib.online` and `www.openlib.online` to
    Lightsail. Keep the old Firebase hosting configuration available for
    rollback until the cutover is verified.

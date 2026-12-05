@@ -26,16 +26,23 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install locked runtime dependencies
-        run: npm ci --omit=dev --no-audit --no-fund
-      - name: Build documentation
-        run: npm run docs:build
-      - name: Run application tests
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check JavaScript syntax
+        run: npm run check:syntax
+      - name: Run application unit and integration tests
         run: npm run test:phase16
+      - name: Run migration unit tests
+        run: npm run test:migration
+      - name: Build production assets
+        run: npm run build
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
 
   deploy:
     if: >-
       github.ref == 'refs/heads/release/lightsail-production' &&
+      vars.PRODUCTION_DEPLOY_V2_READY == 'true' &&
       (github.event_name == 'workflow_dispatch' || vars.PRODUCTION_AUTO_DEPLOY == 'true')
     needs: validate
     runs-on: ubuntu-latest
@@ -55,5 +62,6 @@ jobs:
           printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
-          ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            "openlibprod@$PRODUCTION_SSH_HOST" deploy-production
+          ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "openlibprod@$PRODUCTION_SSH_HOST" deploy-production "$GITHUB_SHA"

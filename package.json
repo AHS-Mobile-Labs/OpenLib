@@ -2,6 +2,8 @@
   "name": "openlib-seo-tools",
   "private": true,
   "scripts": {
+    "build": "npm run docs:build",
+    "check:syntax": "node scripts/check-syntax.js",
     "docs:build": "node scripts/build-docs.js",
     "seo:sitemap": "node scripts/bump-sitemap.js",
     "seo:audit": "node scripts/seo-audit.js",
