@@ -228,7 +228,6 @@ def perform_exchange(operation, source_name, current_sha, target_sha, rollback_n
                 exchange(live, candidate)
                 if live.lstat().st_ino != live_info.st_ino:
                     reject('Reverse exchange did not restore the live release')
-                published = False
             except Exception as restore_error:
                 raise RuntimeError('Exchange remains applied; manual recovery required') from restore_error
         if operation == 'stage':
