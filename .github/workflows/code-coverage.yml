@@ -39,6 +39,12 @@ jobs:
       - name: Run migration unit tests
         run: npm run test:migration
 
+      - name: Install locked Firebase Functions dependencies
+        run: npm ci --prefix functions --no-audit --no-fund
+
+      - name: Run Firebase Functions tests
+        run: npm test --prefix functions
+
       - name: Build production assets
         run: npm run build
 
@@ -52,6 +58,9 @@ jobs:
 
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit Firebase Functions dependencies
+        run: npm audit --prefix functions --omit=dev --audit-level=high
 
       - name: Upload generated validation artifacts
         uses: actions/upload-artifact@v7

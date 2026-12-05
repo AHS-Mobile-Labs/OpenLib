@@ -13,8 +13,12 @@ It fetches only `release/lightsail-production` and requires the fetched tip to
 equal the SHA already validated by Actions. A new checkout is built in a separate
 directory under the mode-700, `openlibprod`-owned
 `/var/www/openlib-deployments`. The fetch URL is fixed to the OpenLib GitHub
-repository. Linux `renameat2(RENAME_EXCHANGE)` swaps the built directory with
-the live directory atomically. The prior checkout is kept under
+repository. The root-owned, fixed-path `atomic-exchange.py` helper uses Linux
+`renameat2(RENAME_EXCHANGE)` to swap the built directory with the live
+directory atomically. It accepts only a vetted release basename and two full
+commit hashes; it checks the readiness marker, directory ownership, protected
+environment file mode, approved repository, and both commits before swapping.
+The prior checkout is kept under
 `/var/www/openlib-deployments/rollback-<SHA>-<timestamp>`. If PM2, Nginx, HTTPS, or API
 health checks fail after the swap, the script exchanges the directories back
 and reloads the previous process. No database migration is part of deployment.
@@ -33,18 +37,18 @@ restricted deployment identity: `PRODUCTION_SSH_HOST`,
 `PRODUCTION_SSH_PRIVATE_KEY`, and `PRODUCTION_SSH_KNOWN_HOSTS`. Do not use the
 administrator's Lightsail login key. On the server, an administrator must
 install the reviewed script as root-owned mode 755 at the forced-command path,
-create the dedicated deployment directory as `openlibprod` mode 700, and grant
-`openlibprod` only `NOPASSWD: /usr/sbin/nginx -t` through a validated sudoers
-file. This narrow Nginx test grant is installed and validated; it does not
-permit Nginx reloads or directory swaps.
+install the reviewed helper as root-owned mode 755 at
+`/usr/local/sbin/openlib-atomic-exchange`, create the dedicated deployment
+directory as `openlibprod` mode 700, and grant `openlibprod` only
+`NOPASSWD: /usr/sbin/nginx -t` and this exact helper path through validated
+sudoers rules. The existing narrow Nginx test grant is installed and validated.
+Neither permission permits an arbitrary shell or an Nginx reload.
 
-**Current activation blocker:** `/var/www` is root-owned mode 755, so
-`openlibprod` cannot exchange the live directory. The v2 script checks this
-permission and stops before building a candidate. Do not make `/var/www`
-generally writable. A separate, reviewed root-owned fixed-path swap helper or
-a one-time live-pointer migration needs explicit approval before this deployment
-mechanism can be enabled. The v2 forced command has not been installed on the
-server and neither readiness gate should be enabled.
+**Current activation blocker:** the helper and v2 forced command have not been
+installed or verified on production. `/var/www` remains root-owned mode 755;
+do not make it generally writable. The GitHub readiness variable and the
+root-owned server readiness marker must remain disabled until an approved
+production release is ready.
 
 An operator with the restricted deployment key can request
 `rollback-production <previous-full-SHA>` through the same forced command.

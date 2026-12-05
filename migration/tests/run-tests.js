@@ -2,10 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 
 const { decodeFirestoreValue, decodeRawDocument, parseIsoTimestamp } = require("../lib/firestore-decoder");
 const { buildDryRunIdentityPlan, uuidv5 } = require("../lib/uid-mapper");
 const { detectFormatFromMagicBytes, sanitizeSvg, IMAGE_PROFILES } = require("../image-optimizer-service");
+const { extractFirebaseObjectPath } = require("../lib/firebase-storage-url");
 const backupRoot = process.env.OPENLIB_MIGRATION_TEST_BACKUP_ROOT || "/home/Linox/OpenLib-Migration-Backup";
 const hasPrivateBackup = fs.existsSync(path.join(backupRoot, "authentication", "authentication-users.json"));
 
@@ -56,6 +58,7 @@ test("parseIsoTimestamp handles ISO strings and epoch seconds/ms", () => {
 
 // ── 2. Synthetic UID Alias & Discrepancy Resolution Tests ────────────────────
 test("synthetic UID mapper preserves primary and historical merged UIDs deterministically", () => {
+  assert.equal(uuidv5("openlib:firebase_uid:fixture-user"), "5b84758c-57f7-5c72-8d61-1c391538a3d7");
   const syntheticAuth = [
     { localId: "Rrmi0YkDIiU4qJKafAhShcueORG2", emailVerified: true, createdAt: "1781256950374", providerUserInfo: [{ providerId: "google.com" }] },
     { localId: "p7ku3FYRMIbKjjgF0B9v12V609p1", emailVerified: true, createdAt: "1774900296985", providerUserInfo: [{ providerId: "google.com" }] }
@@ -97,6 +100,59 @@ test("detects PNG, JPEG, WEBP, ICO, SVG from magic bytes and blocks malicious SV
   assert.throws(() => sanitizeSvg('<svg onload="alert(1)"></svg>'));
   assert.equal(IMAGE_PROFILES.app_logo.allowIco, true);
   assert.equal(IMAGE_PROFILES.app_screenshot.allowSvg, false);
+});
+
+test("Firebase Storage URLs require HTTPS, exact hosts and buckets, and a safe object path", () => {
+  const object = "/v0/b/openlib-f7bf1.firebasestorage.app/o/logos%2Fexample.png";
+  assert.equal(extractFirebaseObjectPath(`https://firebasestorage.googleapis.com${object}?alt=media`), "logos/example.png");
+  assert.equal(extractFirebaseObjectPath(`https://openlib-f7bf1.firebasestorage.app${object}`), "logos/example.png");
+  for (const url of [
+    `http://firebasestorage.googleapis.com${object}`,
+    `https://firebasestorage.googleapis.com:444${object}`,
+    `https://firebasestorage.googleapis.com.evil.test${object}`,
+    `https://firebasestorage.googleapis.com@evil.test${object}`,
+    `https://evil.test${object}?next=firebasestorage.googleapis.com`,
+    `https://firebasestorage.googleapis.com/v0/b/other-bucket/o/logos%2Fexample.png`,
+    `https://firebasestorage.googleapis.com/v0/b/openlib-f7bf1.firebasestorage.app/o/%2e%2e%2Fsecret`,
+    `https://firebasestorage.googleapis.com/v0/b/openlib-f7bf1.firebasestorage.app/o/%ZZ`
+  ]) assert.equal(extractFirebaseObjectPath(url), null, url);
+});
+
+test("synthetic ETL fixture exercises identity and media mapping without private backup files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "openlib-etl-test-"));
+  const raw = path.join(root, "firestore", "json-export", "_raw_typed");
+  fs.mkdirSync(path.join(root, "authentication"), { recursive: true });
+  fs.mkdirSync(path.join(root, "etl-dry-run"), { recursive: true });
+  fs.mkdirSync(raw, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(root, "authentication", "authentication-users.json"), JSON.stringify({
+      users: [{
+        localId: "fixture-user", email: "fixture@example.invalid", emailVerified: true,
+        createdAt: "1781256950374", lastSignedInAt: "1781256950374",
+        providerUserInfo: [{ providerId: "google.com" }]
+      }]
+    }));
+    fs.writeFileSync(path.join(root, "etl-dry-run", "r2-manifest.json"), JSON.stringify({
+      objects: [{ objectName: "logos/fixture.png", plannedPublicUrl: "https://cdn.openlib.online/apps/fixture.png" }]
+    }));
+    fs.writeFileSync(path.join(raw, "apps.raw.json"), JSON.stringify([{
+      name: "projects/fixture/databases/(default)/documents/apps/fixture-app",
+      fields: {
+        name: { stringValue: "Fixture App" },
+        logo: { stringValue: "https://firebasestorage.googleapis.com/v0/b/openlib-f7bf1.firebasestorage.app/o/logos%2Ffixture.png?alt=media" },
+        createdAt: { timestampValue: "2026-06-12T09:35:50.374Z" }
+      }
+    }]));
+    const { runEtlDryRun } = require("../etl-dry-run");
+    const { transformed, summary } = runEtlDryRun({ backupRoot: root, writeOutput: false });
+    assert.equal(transformed.profiles.length, 1);
+    assert.equal(transformed.apps.length, 1);
+    assert.equal(transformed.apps[0].logo, "https://cdn.openlib.online/apps/fixture.png");
+    assert.equal(summary.databaseWritesExecuted, 0);
+    assert.deepEqual(summary.errors, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ── 4. Polymorphic Ownership, Anonymous Opens & Storage URL Mapping Tests ────

@@ -4,11 +4,11 @@ umask 077
 export GIT_NO_REPLACE_OBJECTS=1
 
 live=/var/www/openlib-production
-live_parent=/var/www
 deploy_root=/var/www/openlib-deployments
 ecosystem=/etc/openlib-production/ecosystem.config.cjs
 approved_repo=https://github.com/AHS-Mobile-Labs/OpenLib.git
 readiness=/etc/openlib-production/deploy-v2-ready
+exchange_helper=/usr/local/sbin/openlib-atomic-exchange
 lock=/home/openlibprod/.deploy-production.lock
 
 # The SSH key is restricted to this root-owned forced command. The requested
@@ -32,10 +32,8 @@ fi
 test -d "$deploy_root"
 test ! -L "$deploy_root"
 test "$(stat -c '%U:%G:%a' "$deploy_root")" = openlibprod:openlibprod:700
-if [[ ! -w $live_parent ]]; then
-  echo 'Atomic swap permission on the live parent is not configured' >&2
-  exit 1
-fi
+test -x "$exchange_helper"
+test "$(stat -c '%U:%G:%a' "$exchange_helper")" = root:root:755
 
 exec 9>"$lock"
 flock -n 9 || { echo 'A production deployment is already running' >&2; exit 1; }
@@ -71,25 +69,10 @@ check_health() {
     https://www.openlib.online/api/apps
 }
 
-# Linux renameat2 exchanges directories in one filesystem operation. If this
-# filesystem cannot do that, deployment stops without touching the live tree.
+# The root-owned helper exchanges only the fixed live path and a vetted release
+# in deploy_root. The deploy user never receives write permission on /var/www.
 swap_dirs() {
-  python3 - "$live" "$candidate" <<'PY'
-import ctypes
-import os
-import sys
-
-libc = ctypes.CDLL(None, use_errno=True)
-renameat2 = libc.renameat2
-renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-renameat2.restype = ctypes.c_int
-at_fdcwd = -100
-rename_exchange = 2
-result = renameat2(at_fdcwd, os.fsencode(sys.argv[1]), at_fdcwd, os.fsencode(sys.argv[2]), rename_exchange)
-if result != 0:
-    error = ctypes.get_errno()
-    raise OSError(error, os.strerror(error))
-PY
+  sudo -n "$exchange_helper" "$(basename "$candidate")" "$1" "$2"
 }
 
 if [[ $current == "$expected" ]]; then
@@ -136,7 +119,7 @@ swapped=0
 rollback() {
   if [[ $swapped == 1 ]]; then
     echo 'Post-deployment check failed; restoring the previous release' >&2
-    swap_dirs
+    swap_dirs "$expected" "$current"
     swapped=0
     pm2 reload "$ecosystem" --update-env
     check_health
@@ -145,7 +128,7 @@ rollback() {
 }
 trap 'result=$?; if [[ $result != 0 ]]; then rollback; fi' EXIT
 
-swap_dirs
+swap_dirs "$current" "$expected"
 swapped=1
 test "$(git -C "$live" rev-parse HEAD)" = "$expected"
 pm2 reload "$ecosystem" --update-env

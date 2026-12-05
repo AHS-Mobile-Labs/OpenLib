@@ -1,12 +1,12 @@
 import { initPageShell } from "/js/core/bootstrap.js";
 import { apiFetch, getAuthState, onAuthChange } from "/js/core/auth.js";
 import {
-  escHtml,
   escAttr,
   iconImg,
   copyToClipboard,
   showToast
 } from "/js/core/utils.js";
+import { setCreatorAttribution } from "/js/core/creator-attribution.js";
 import { bindGridInteractions, syncBookmarkButtons } from "/js/features/card-renderer.js";
 import { mountReviewsWidget } from "/js/features/reviews-widget.js";
 import { mountEditRequests, mountVersionHistory } from "/js/features/app-diff.js";
@@ -306,7 +306,7 @@ initPageShell(async () => {
     apiFetch(`/api/auth/resolve-uid?uid=${encodeURIComponent(uidAttr)}`)
       .then((res) => {
         if (res?.displayName && creatorEl) {
-          creatorEl.innerHTML = `Listed by contributor <a href="/profile/${escAttr(encodeURIComponent(uidAttr))}">${escHtml(res.displayName)}</a>`;
+          setCreatorAttribution(creatorEl, uidAttr, res.displayName);
         }
       })
       .catch(() => {});

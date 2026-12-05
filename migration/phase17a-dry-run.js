@@ -14,6 +14,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { decodeRawDocument, parseIsoTimestamp } = require("./lib/firestore-decoder");
+const { extractFirebaseObjectPath } = require("./lib/firebase-storage-url");
 const { HISTORICAL_UID_MERGE_MAP, uuidv5 } = require("./lib/uid-mapper");
 const { detectFormatFromMagicBytes, sanitizeSvg } = require("./image-optimizer-service");
 const { loadDotEnvFile, loadConfig } = require("../server/config");
@@ -33,15 +34,6 @@ function walkFiles(dir, base = dir, out = []) {
     else out.push({ rel: path.relative(base, full), abs: full });
   }
   return out;
-}
-
-function extractFirebaseObjectPath(url) {
-  if (!url || typeof url !== "string") return null;
-  if (!url.includes("firebasestorage.googleapis.com") && !url.includes("openlib-f7bf1.firebasestorage.app")) {
-    return null;
-  }
-  const m = url.match(/\/o\/([^?]+)/);
-  return m ? decodeURIComponent(m[1]) : null;
 }
 
 function deepRewriteValue(val, urlRewriter) {
