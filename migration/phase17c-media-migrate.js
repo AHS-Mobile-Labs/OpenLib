@@ -17,6 +17,7 @@ const crypto = require("crypto");
 const assert = require("node:assert/strict");
 const { S3Client, ListObjectsV2Command } = require("@aws-sdk/client-s3");
 const { decodeRawDocument } = require("./lib/firestore-decoder");
+const { extractFirebaseObjectPath } = require("./lib/firebase-storage-url");
 const { loadDotEnvFile, loadConfig } = require("../server/config");
 const { createServiceClient } = require("../server/supabase");
 const { createAuthService } = require("../server/auth-service");
@@ -46,15 +47,6 @@ function walkStorageFiles(dir, base = dir, out = []) {
     }
   }
   return out;
-}
-
-function extractFirebaseObjectPath(url) {
-  if (!url || typeof url !== "string") return null;
-  if (!url.includes("firebasestorage.googleapis.com") && !url.includes("openlib-f7bf1.firebasestorage.app")) {
-    return null;
-  }
-  const m = url.match(/\/o\/([^?]+)/);
-  return m ? decodeURIComponent(m[1]) : null;
 }
 
 function buildSourceMetadataLookup(liveApps) {

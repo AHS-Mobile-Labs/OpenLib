@@ -11,6 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const { decodeRawDocument, parseIsoTimestamp } = require("./lib/firestore-decoder");
+const { extractFirebaseObjectPath } = require("./lib/firebase-storage-url");
 const { buildDryRunIdentityPlan, uuidv5 } = require("./lib/uid-mapper");
 
 const BACKUP_ROOT = "/home/Linox/OpenLib-Migration-Backup";
@@ -28,13 +29,9 @@ function readRawCollection(name, typeStats) {
 
 function rewriteStorageUrl(url, r2ByPath) {
   if (!url || typeof url !== "string") return url;
-  if (!url.includes("firebasestorage.googleapis.com") && !url.includes("openlib-f7bf1.firebasestorage.app")) {
-    return url;
-  }
-  const m = url.match(/\/o\/([^?]+)/);
-  if (!m) return url;
-  const decoded = decodeURIComponent(m[1]);
-  const hit = r2ByPath.get(decoded);
+  const objectPath = extractFirebaseObjectPath(url);
+  if (!objectPath) return url;
+  const hit = r2ByPath.get(objectPath);
   return hit ? hit.plannedPublicUrl : url;
 }
 

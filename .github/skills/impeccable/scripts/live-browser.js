@@ -30,6 +30,22 @@
     window.__IMPECCABLE_LIVE_INIT__ = false; // reset so the real load can init
     return;
   }
+  // Child scripts must come from the same loopback server that supplied this
+  // live.js response. A page-controlled port alone is not a trusted source.
+  let LIVE_ORIGIN;
+  try {
+    const source = new URL(document.currentScript?.src || '');
+    const port = Number(PORT);
+    if (source.protocol !== 'http:' ||
+        !['localhost', '127.0.0.1'].includes(source.hostname) ||
+        source.pathname !== '/live.js' ||
+        !Number.isInteger(port) || port < 1 || port > 65535 ||
+        (source.port || '80') !== String(port)) throw new Error('Invalid live helper origin');
+    LIVE_ORIGIN = source.origin;
+  } catch {
+    window.__IMPECCABLE_LIVE_INIT__ = false;
+    return;
+  }
   // The user just exited this helper's session: a reload in the next minute,
   // before the agent removes the script tag (a carbonize edit reloads the
   // page), must not bring Live back.
@@ -8724,7 +8740,7 @@
     if (msLoadPromise) return msLoadPromise;
     msLoadPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'http://localhost:' + PORT + '/modern-screenshot.js';
+      s.src = LIVE_ORIGIN + '/modern-screenshot.js';
       s.onload = () => resolve(window.modernScreenshot);
       s.onerror = () => { msLoadPromise = null; reject(new Error('modern-screenshot failed to load')); };
       uiAppendStyle(s);
@@ -12587,7 +12603,7 @@ void main() {
     if (detectScriptLoaded) return;
     detectScriptLoaded = true;
     const s = document.createElement('script');
-    s.src = 'http://localhost:' + PORT + '/detect.js';
+    s.src = LIVE_ORIGIN + '/detect.js';
     s.dataset.impeccableExtension = 'true';
     document.head.appendChild(s);
   }

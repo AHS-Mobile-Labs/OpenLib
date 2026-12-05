@@ -5,6 +5,9 @@
     "node": "22"
   },
   "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
   "dependencies": {
     "@fastify/busboy": ">=3.2.2",
     "firebase-admin": "^13.10.0",
