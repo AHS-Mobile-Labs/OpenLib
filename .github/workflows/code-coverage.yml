@@ -1,4 +1,4 @@
-name: Code Coverage
+name: Validate main
 
 on:
   push:
@@ -14,23 +14,33 @@ permissions:
 
 jobs:
   validation:
-    name: Docs and SEO validation
+    name: Application, docs, and SEO validation
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
+          cache: npm
 
       - name: Install root dependencies
-        run: npm install
+        run: npm ci --no-audit --no-fund
 
-      - name: Build documentation
-        run: npm run docs:build
+      - name: Check JavaScript syntax
+        run: npm run check:syntax
+
+      - name: Run application unit and integration tests
+        run: npm run test:phase16
+
+      - name: Run migration unit tests
+        run: npm run test:migration
+
+      - name: Build production assets
+        run: npm run build
 
       - name: Generate sitemap
         env:
@@ -40,9 +50,8 @@ jobs:
       - name: Run SEO audit
         run: npm run seo:audit
 
-      # Add this step when OpenLib has a real test coverage script:
-      # - name: Run coverage
-      #   run: npm test -- --coverage
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Upload generated validation artifacts
         uses: actions/upload-artifact@v7
