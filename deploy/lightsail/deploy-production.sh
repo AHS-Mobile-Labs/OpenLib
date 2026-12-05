@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+export GIT_NO_REPLACE_OBJECTS=1
 
 live=/var/www/openlib-production
+live_parent=/var/www
+deploy_root=/var/www/openlib-deployments
 ecosystem=/etc/openlib-production/ecosystem.config.cjs
+approved_repo=https://github.com/AHS-Mobile-Labs/OpenLib.git
+readiness=/etc/openlib-production/deploy-v2-ready
 lock=/home/openlibprod/.deploy-production.lock
 
 # The SSH key is restricted to this root-owned forced command. The requested
@@ -14,6 +19,23 @@ if [[ ! ${SSH_ORIGINAL_COMMAND:-} =~ ^(deploy-production|rollback-production)[[:
 fi
 operation=${BASH_REMATCH[1]}
 expected=${BASH_REMATCH[2]}
+
+# GitHub's workflow gate is not sufficient for callers holding the SSH key.
+# Only an administrator can enable this root-owned, fixed-value server gate.
+if [[ ! -f $readiness ]] ||
+   [[ $(stat -c '%U:%G:%a' "$readiness") != root:root:644 ]] ||
+   [[ $(cat "$readiness") != atomic-v2 ]]; then
+  echo 'Production deployment readiness is not enabled on this server' >&2
+  exit 1
+fi
+
+test -d "$deploy_root"
+test ! -L "$deploy_root"
+test "$(stat -c '%U:%G:%a' "$deploy_root")" = openlibprod:openlibprod:700
+if [[ ! -w $live_parent ]]; then
+  echo 'Atomic swap permission on the live parent is not configured' >&2
+  exit 1
+fi
 
 exec 9>"$lock"
 flock -n 9 || { echo 'A production deployment is already running' >&2; exit 1; }
@@ -78,24 +100,21 @@ fi
 
 if [[ $operation == rollback-production ]]; then
   shopt -s nullglob
-  rollback_matches=(/var/www/openlib-rollback-${expected:0:12}-*)
+  rollback_matches=("$deploy_root"/rollback-${expected:0:12}-*)
   test "${#rollback_matches[@]}" -eq 1
   candidate=${rollback_matches[0]}
+  test -d "$candidate"
+  test ! -L "$candidate"
+  test "$(stat -c '%U:%G' "$candidate")" = openlibprod:openlibprod
   test -f "$candidate/.env"
   test "$(git -C "$candidate" rev-parse HEAD)" = "$expected"
   test -z "$(git -C "$candidate" status --porcelain)"
+  test "$(git -C "$candidate" remote get-url origin)" = "$approved_repo"
+  git -C "$live" merge-base --is-ancestor "$expected" "$current"
 else
-  candidate=$(mktemp -d /var/www/.openlib-candidate.XXXXXXXX)
-  remote=$(git -C "$live" remote get-url origin)
-  git clone --quiet --no-hardlinks --single-branch \
-    --branch release/lightsail-production "$live" "$candidate"
-  git -C "$candidate" remote set-url origin "$remote"
-  if [[ $(git -C "$candidate" rev-parse --is-shallow-repository) == true ]]; then
-    git -C "$candidate" fetch --unshallow origin release/lightsail-production
-  else
-    git -C "$candidate" fetch origin release/lightsail-production
-  fi
-  git -C "$candidate" merge --ff-only FETCH_HEAD
+  candidate=$(mktemp -d "$deploy_root/.candidate.XXXXXXXX")
+  git clone --quiet --single-branch --branch release/lightsail-production \
+    "$approved_repo" "$candidate"
   test "$(git -C "$candidate" rev-parse HEAD)" = "$expected"
   git -C "$candidate" merge-base --is-ancestor "$current" "$expected"
 
@@ -133,7 +152,7 @@ pm2 reload "$ecosystem" --update-env
 check_health
 pm2 save
 
-rollback_dir="/var/www/openlib-rollback-${current:0:12}-$(date +%s)"
+rollback_dir="$deploy_root/rollback-${current:0:12}-$(date +%s)"
 mv -T -- "$candidate" "$rollback_dir"
 swapped=0
 trap - EXIT
