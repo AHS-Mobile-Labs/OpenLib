@@ -20,20 +20,46 @@ const DEFAULT_CATEGORIES = [
 ];
 const PLATFORMS = ["Linux", "Windows", "macOS", "Android", "iOS", "Web"];
 const PENDING_UNLINK_KEY = "openlib_pending_unlink_reconciliation";
+const VALID_UNLINK_PROVIDERS = new Set(["google.com", "github.com"]);
+
+function readPendingUnlinkMap() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(PENDING_UNLINK_KEY) || "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const clean = {};
+    for (const [uid, provider] of Object.entries(raw)) {
+      if (uid && VALID_UNLINK_PROVIDERS.has(provider)) clean[uid] = provider;
+    }
+    return clean;
+  } catch (_) { return {}; }
+}
+
+function writePendingUnlinkMap(map) {
+  try {
+    if (!Object.keys(map).length) sessionStorage.removeItem(PENDING_UNLINK_KEY);
+    else sessionStorage.setItem(PENDING_UNLINK_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
 
 function pendingUnlinkFor(uid) {
-  try {
-    const pending = JSON.parse(sessionStorage.getItem(PENDING_UNLINK_KEY) || "null");
-    return pending?.uid === uid && ["google.com", "github.com"].includes(pending.provider) ? pending.provider : null;
-  } catch (_) { return null; }
+  if (!uid) return null;
+  return readPendingUnlinkMap()[uid] || null;
 }
 
 function savePendingUnlink(uid, provider) {
-  try { sessionStorage.setItem(PENDING_UNLINK_KEY, JSON.stringify({ uid, provider })); } catch (_) {}
+  if (!uid || !VALID_UNLINK_PROVIDERS.has(provider)) return;
+  const map = readPendingUnlinkMap();
+  map[uid] = provider;
+  writePendingUnlinkMap(map);
 }
 
-function clearPendingUnlink() {
-  try { sessionStorage.removeItem(PENDING_UNLINK_KEY); } catch (_) {}
+function clearPendingUnlink(uid, provider) {
+  if (!uid) return;
+  const map = readPendingUnlinkMap();
+  if (!(uid in map)) return;
+  if (provider && map[uid] !== provider) return;
+  delete map[uid];
+  writePendingUnlinkMap(map);
 }
 
 function parseBootstrap() {
@@ -520,7 +546,7 @@ initPageShell(() => {
         await apiFetch("/api/auth/identities/unlink", {
           method: "POST", body: { provider, confirmed: true }, requireAuth: true
         });
-        clearPendingUnlink();
+        clearPendingUnlink(auth.user.uid, provider);
         await refreshAuthSession();
         if (identityMsg) identityMsg.hidden = true;
         showToast(`${provider === "github.com" ? "GitHub" : "Google"} unlinked`);
@@ -539,8 +565,15 @@ initPageShell(() => {
         reconcileUnlink(provider);
       });
     }
+    const supabaseProviders = new Set((auth.user?.providerData || []).map((p) => p?.providerId).filter(Boolean));
     const pendingProvider = isTrulyOwn ? pendingUnlinkFor(auth.user?.uid) : null;
-    if (pendingProvider) showReconciliationRetry(pendingProvider);
+    if (pendingProvider) {
+      if (supabaseProviders.has(pendingProvider)) {
+        clearPendingUnlink(auth.user.uid, pendingProvider);
+      } else {
+        showReconciliationRetry(pendingProvider);
+      }
+    }
 
     root.querySelectorAll(".profile-unlink-provider-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -561,10 +594,12 @@ initPageShell(() => {
           await reconcileUnlink(provider);
         } catch (err) {
           btn.disabled = false;
-          if (err?.code === "auth/unlink-needs-reconciliation") {
+          if (err?.code === "auth/unlink-needs-reconciliation" || err?.code === "auth/session-changed") {
             savePendingUnlink(auth.user.uid, provider);
-            showReconciliationRetry(provider);
-            return;
+            if (err?.code === "auth/unlink-needs-reconciliation") {
+              showReconciliationRetry(provider);
+              return;
+            }
           }
           if (msg) {
             msg.hidden = false;

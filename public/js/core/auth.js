@@ -45,8 +45,14 @@ let _permissions = null;
 let _authFlags = {};
 let _authReady = false;
 let _authError = null;
+let _authLifetime = 0;
 const _sessionLoads = new Map();
 const _listeners = new Set();
+
+function invalidateAuthLifetime() {
+  _authLifetime += 1;
+  _sessionLoads.clear();
+}
 
 export function getAuthState() {
   return {
@@ -210,13 +216,18 @@ export async function handleGitHubSignIn(triggerBtn) {
 export async function handleSignOut() {
   try {
     await signOutUser();
+    const alreadyCleared = _currentUser === null && _userRecord === null && _authReady && _authError === null;
+    invalidateAuthLifetime();
     _currentUser = null;
     _userRecord = null;
     _permissions = null;
     _authFlags = {};
     _authError = null;
-    renderAuthUI();
-    for (const cb of _listeners) cb(getAuthState());
+    if (!alreadyCleared) {
+      _authReady = true;
+      renderAuthUI();
+      for (const cb of _listeners) cb(getAuthState());
+    }
     showToast("Signed out");
   } catch (err) {
     showToast(err?.message || "Sign out failed.");
@@ -225,7 +236,9 @@ export async function handleSignOut() {
 
 async function loadOpenLibSession(user) {
   if (!user?.id) throw new Error("A Supabase session is required.");
-  if (_sessionLoads.has(user.id)) return _sessionLoads.get(user.id);
+  const lifetime = _authLifetime;
+  const loadKey = `${lifetime}:${user.id}`;
+  if (_sessionLoads.has(loadKey)) return _sessionLoads.get(loadKey);
   const pending = (async () => {
     let res;
     try {
@@ -238,7 +251,7 @@ async function loadOpenLibSession(user) {
       }
     }
     if (!res?.userRecord || res?.user?.id !== user.id) throw new Error("OpenLib session could not be verified.");
-    if (_currentUser?.id === user.id) {
+    if (_authLifetime === lifetime && _currentUser?.id === user.id) {
       _userRecord = res.userRecord;
       _permissions = res.permissions || null;
       _authFlags = res.authFlags || {};
@@ -249,8 +262,25 @@ async function loadOpenLibSession(user) {
     }
     return res;
   })();
-  _sessionLoads.set(user.id, pending);
-  try { return await pending; } finally { _sessionLoads.delete(user.id); }
+  _sessionLoads.set(loadKey, pending);
+  try {
+    return await pending;
+  } finally {
+    if (_sessionLoads.get(loadKey) === pending) {
+      _sessionLoads.delete(loadKey);
+    }
+  }
+}
+
+function setActiveSessionUser(user) {
+  if (_currentUser?.id !== user.id) {
+    invalidateAuthLifetime();
+    _userRecord = null;
+    _permissions = null;
+    _authFlags = {};
+    _authReady = false;
+  }
+  _currentUser = user;
 }
 
 export async function completeOAuthCallback() {
@@ -262,7 +292,7 @@ export async function completeOAuthCallback() {
     _authError = { kind: "exchange", message: err?.message || "Sign-in failed. Please start again." };
     throw Object.assign(new Error(_authError.message), { code: "auth/code-exchange" });
   }
-  _currentUser = user;
+  setActiveSessionUser(user);
   return finishOAuthProvisioning(user);
 }
 
@@ -275,7 +305,7 @@ export async function retryOAuthProvisioning() {
   } catch (_) {
     throw Object.assign(new Error("Your sign-in session is missing or expired. Start a new sign-in."), { code: "auth/session-missing" });
   }
-  _currentUser = user;
+  setActiveSessionUser(user);
   return finishOAuthProvisioning(user);
 }
 
@@ -302,18 +332,29 @@ export async function initAuth({ handleRedirect = true } = {}) {
   if (handleRedirect) completeRedirectSignIn().catch((err) => showToast(err?.message || "Authentication could not be completed."));
 
   onUserAuthStateChanged(async (user) => {
-    if (_currentUser?.id !== user?.id) {
+    const nextUserId = user?.id || null;
+    const prevUserId = _currentUser?.id || null;
+    const userChanged = prevUserId !== nextUserId;
+    if (userChanged) {
+      invalidateAuthLifetime();
       _userRecord = null;
       _permissions = null;
       _authFlags = {};
       _authReady = false;
+    } else if (!user && _authReady && _authError === null) {
+      return;
     }
+    const lifetime = _authLifetime;
     _currentUser = user;
     if (user) {
+      if (!userChanged && _authReady && _userRecord && _authError === null) {
+        return;
+      }
       try {
         await loadOpenLibSession(user);
+        return;
       } catch (err) {
-        if (_currentUser?.id !== user.id) return;
+        if (_authLifetime !== lifetime || _currentUser?.id !== user.id) return;
         _userRecord = null;
         _permissions = null;
         _authFlags = {};
@@ -326,7 +367,7 @@ export async function initAuth({ handleRedirect = true } = {}) {
       _authFlags = {};
       _authError = null;
     }
-    if (_currentUser?.id !== user?.id) return;
+    if (_authLifetime !== lifetime || (_currentUser?.id || null) !== nextUserId) return;
     _authReady = true;
     renderAuthUI();
     for (const cb of _listeners) cb(getAuthState());

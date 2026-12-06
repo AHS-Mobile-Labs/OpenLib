@@ -215,9 +215,19 @@ export async function unlinkProviderFromCurrentUser(providerId) {
       throw new Error("The provider change could not be verified");
     }
     const { data: refreshed, error: sessionError } = await client.auth.getSession();
-    if (sessionError || !refreshed?.session) throw new Error("Could not refresh the session");
+    if (sessionError || !refreshed?.session?.access_token || !refreshed.session.user?.id) {
+      throw new Error("Could not refresh the session");
+    }
+    if (refreshed.session.user.id !== verified.user.id) {
+      setSessionState(null);
+      notifyAuthListeners(null);
+      const mismatchErr = new Error("Your active session changed in another tab. Sign back into that account and retry account sync.");
+      mismatchErr.code = "auth/session-changed";
+      throw mismatchErr;
+    }
     return setSessionState({ ...refreshed.session, user: verified.user });
-  } catch (_) {
+  } catch (innerErr) {
+    if (innerErr?.code === "auth/session-changed") throw innerErr;
     const err = new Error("The provider may have been removed, but account verification did not finish. Retry account sync without unlinking again.");
     err.code = "auth/unlink-needs-reconciliation";
     throw err;
@@ -246,13 +256,25 @@ export function getAccessToken() {
 
 export async function restoreCurrentSession() {
   const client = await initSupabaseClient();
-  const { data, error } = await client.auth.getSession();
-  if (error || !data?.session?.access_token || !data.session.user?.id) {
+  const [
+    { data: userData, error: userError },
+    { data, error }
+  ] = await Promise.all([
+    client.auth.getUser(),
+    client.auth.getSession()
+  ]);
+  if (userError || !userData?.user?.id || error || !data?.session?.access_token || !data.session.user?.id) {
     setSessionState(null);
     return null;
   }
-  const user = setSessionState(data.session);
-  return user ? { user, session: data.session } : null;
+  if (data.session.user.id !== userData.user.id) {
+    setSessionState(null);
+    notifyAuthListeners(null);
+    return null;
+  }
+  const session = { ...data.session, user: userData.user };
+  const user = setSessionState(session);
+  return user ? { user, session } : null;
 }
 
 export async function refreshAccessToken() {
