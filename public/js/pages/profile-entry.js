@@ -19,6 +19,22 @@ const DEFAULT_CATEGORIES = [
   "Productivity", "Security", "System", "Utility", "Web & Internet", "Other"
 ];
 const PLATFORMS = ["Linux", "Windows", "macOS", "Android", "iOS", "Web"];
+const PENDING_UNLINK_KEY = "openlib_pending_unlink_reconciliation";
+
+function pendingUnlinkFor(uid) {
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(PENDING_UNLINK_KEY) || "null");
+    return pending?.uid === uid && ["google.com", "github.com"].includes(pending.provider) ? pending.provider : null;
+  } catch (_) { return null; }
+}
+
+function savePendingUnlink(uid, provider) {
+  try { sessionStorage.setItem(PENDING_UNLINK_KEY, JSON.stringify({ uid, provider })); } catch (_) {}
+}
+
+function clearPendingUnlink() {
+  try { sessionStorage.removeItem(PENDING_UNLINK_KEY); } catch (_) {}
+}
 
 function parseBootstrap() {
   const el = document.getElementById("ol-profile-bootstrap");
@@ -297,7 +313,7 @@ initPageShell(() => {
           <div class="section-head-row">
             <div>
               <h2 id="profile-identities-heading" class="section-heading">Connected Sign-in Methods</h2>
-              <p class="muted-note">Account linking is explicit and never merges accounts by email. Your OpenLib UUID and roles remain unchanged.</p>
+              <p class="muted-note">OpenLib does not merge profiles by email. Supabase may automatically link identities with the same email; review the account shown by your provider before continuing.</p>
             </div>
           </div>
           <div class="entity-list" id="profile-identities-list">
@@ -498,6 +514,34 @@ initPageShell(() => {
       });
     });
 
+    const identityMsg = root.querySelector("#profile-identities-msg");
+    async function reconcileUnlink(provider) {
+      try {
+        await apiFetch("/api/auth/identities/unlink", {
+          method: "POST", body: { provider, confirmed: true }, requireAuth: true
+        });
+        clearPendingUnlink();
+        await refreshAuthSession();
+        if (identityMsg) identityMsg.hidden = true;
+        showToast(`${provider === "github.com" ? "GitHub" : "Google"} unlinked`);
+      } catch (_) {
+        savePendingUnlink(auth.user.uid, provider);
+        showReconciliationRetry(provider);
+      }
+    }
+    function showReconciliationRetry(provider) {
+      if (!identityMsg) return;
+      identityMsg.hidden = false;
+      identityMsg.className = "form-msg error";
+      identityMsg.innerHTML = 'Your sign-in method may have been removed, but OpenLib could not finish account sync. <button type="button" class="btn btn-secondary btn-sm" id="profile-retry-unlink-sync">Retry account sync</button>';
+      identityMsg.querySelector("#profile-retry-unlink-sync")?.addEventListener("click", (event) => {
+        event.currentTarget.disabled = true;
+        reconcileUnlink(provider);
+      });
+    }
+    const pendingProvider = isTrulyOwn ? pendingUnlinkFor(auth.user?.uid) : null;
+    if (pendingProvider) showReconciliationRetry(pendingProvider);
+
     root.querySelectorAll(".profile-unlink-provider-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const provider = btn.dataset.provider || "";
@@ -513,15 +557,15 @@ initPageShell(() => {
         btn.disabled = true;
         try {
           await unlinkProviderFromCurrentUser(provider);
-          await apiFetch("/api/auth/identities/unlink", {
-            method: "POST",
-            body: { provider, confirmed: true },
-            requireAuth: true
-          });
-          await refreshAuthSession();
-          showToast(`${label} unlinked`);
+          savePendingUnlink(auth.user.uid, provider);
+          await reconcileUnlink(provider);
         } catch (err) {
           btn.disabled = false;
+          if (err?.code === "auth/unlink-needs-reconciliation") {
+            savePendingUnlink(auth.user.uid, provider);
+            showReconciliationRetry(provider);
+            return;
+          }
           if (msg) {
             msg.hidden = false;
             msg.className = "form-msg error";

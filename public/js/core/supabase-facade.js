@@ -1,6 +1,7 @@
 import { initSupabaseClient } from "/supabase-client.js";
 
 const POST_LOGIN_PATH_KEY = "openlib_post_login_path";
+const CALLBACK_FAILURE_KEY = "openlib_callback_failure";
 const LOGO_TYPES = new Set(["jpg", "jpeg", "png", "webp", "avif", "ico", "svg"]);
 
 let _currentSession = null;
@@ -57,6 +58,7 @@ function notifyAuthListeners(user) {
 }
 
 function buildRedirectUrl() {
+  try { sessionStorage.removeItem(CALLBACK_FAILURE_KEY); } catch (_) {}
   const currentPath = window.location.pathname + window.location.search + window.location.hash;
   if (!currentPath.startsWith("/auth/callback")) {
     try { sessionStorage.setItem(POST_LOGIN_PATH_KEY, currentPath || "/"); } catch (_) {}
@@ -64,7 +66,7 @@ function buildRedirectUrl() {
   return `${window.location.origin}/auth/callback`;
 }
 
-function consumePostLoginPath() {
+export function consumePostLoginPath() {
   try {
     const next = sessionStorage.getItem(POST_LOGIN_PATH_KEY);
     sessionStorage.removeItem(POST_LOGIN_PATH_KEY);
@@ -84,22 +86,42 @@ export async function completeRedirectSignIn() {
 
   if (errorCode || errorDesc) {
     if (isCallbackPath) {
-      window.history.replaceState(null, "", consumePostLoginPath());
+      window.history.replaceState(null, "", url.pathname);
     } else {
       url.searchParams.delete("error");
       url.searchParams.delete("error_description");
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
-    throw new Error(errorDesc || errorCode || "OAuth sign-in failed");
+    const err = new Error(errorCode === "access_denied" ? "Sign-in was cancelled. You can try again." : "The identity provider could not complete sign-in. Please start again.");
+    err.code = "auth/code-exchange";
+    throw err;
   }
 
-  const client = await initSupabaseClient();
-  const { data, error } = await client.auth.getSession();
-  if (isCallbackPath || hasCode) {
-    window.history.replaceState(null, "", consumePostLoginPath());
+  try {
+    const client = await initSupabaseClient();
+    const { data, error } = hasCode
+      ? await client.auth.exchangeCodeForSession(url.searchParams.get("code"))
+      : await client.auth.getSession();
+    if (!error && !data?.session && !isCallbackPath && !hasCode) return setSessionState(null);
+    if (error || !data?.session || !data.session.access_token || !data.session.user?.id) {
+      throw new Error("No valid Supabase session was returned");
+    }
+    const user = setSessionState(data.session);
+    if (!user) throw new Error("The Supabase session has expired");
+    return user;
+  } catch (_) {
+    const err = new Error("Sign-in could not be completed. Please start a new sign-in.");
+    err.code = "auth/code-exchange";
+    throw err;
+  } finally {
+    // An OAuth code is single-use. Remove it without consuming the intended destination.
+    if (isCallbackPath || hasCode) {
+      url.searchParams.delete("code");
+      url.searchParams.delete("error");
+      url.searchParams.delete("error_description");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
   }
-  if (error) throw new Error(error.message || "Failed to restore OAuth session");
-  return setSessionState(data?.session || null);
 }
 
 export async function signInWithGoogle() {
@@ -164,20 +186,42 @@ export async function linkProviderToCurrentUser(providerId) {
 
 export async function unlinkProviderFromCurrentUser(providerId) {
   const client = await initSupabaseClient();
-  const { data } = await client.auth.getSession();
-  const identities = data?.session?.user?.identities || [];
+  const { data, error: userError } = await client.auth.getUser();
+  if (userError || !data?.user?.id || !Array.isArray(data.user.identities)) {
+    throw new Error("Could not verify current sign-in methods. Please try again.");
+  }
+  const identities = data.user.identities;
   if (identities.length <= 1) {
     throw new Error("Cannot unlink your only remaining sign-in method.");
   }
+  if (providerId !== "google.com" && providerId !== "github.com") throw new Error("Unsupported identity provider.");
   const targetName = providerId === "google.com" ? "google" : "github";
   const match = identities.find((i) => i.provider === targetName);
   if (!match) {
     throw new Error("That provider is not linked on the active Supabase session.");
   }
+  const remaining = identities.filter((i) => i !== match);
+  if (!isGitHubAuthEnabled() && remaining.every((i) => i.provider === "github")) {
+    throw new Error("Keep Google connected while GitHub sign-in is disabled.");
+  }
   const { error } = await client.auth.unlinkIdentity(match);
   if (error) throw new Error(error.message || "Could not unlink provider");
-  const { data: refreshed } = await client.auth.getSession();
-  return setSessionState(refreshed?.session || null);
+  try {
+    const { data: verified, error: verifyError } = await client.auth.getUser();
+    if (verifyError || verified?.user?.id !== data.user.id || !Array.isArray(verified.user.identities)) {
+      throw new Error("Could not verify remaining sign-in methods");
+    }
+    if (verified.user.identities.some((i) => i.provider === targetName) || verified.user.identities.length < 1) {
+      throw new Error("The provider change could not be verified");
+    }
+    const { data: refreshed, error: sessionError } = await client.auth.getSession();
+    if (sessionError || !refreshed?.session) throw new Error("Could not refresh the session");
+    return setSessionState({ ...refreshed.session, user: verified.user });
+  } catch (_) {
+    const err = new Error("The provider may have been removed, but account verification did not finish. Retry account sync without unlinking again.");
+    err.code = "auth/unlink-needs-reconciliation";
+    throw err;
+  }
 }
 
 export async function signOutUser() {

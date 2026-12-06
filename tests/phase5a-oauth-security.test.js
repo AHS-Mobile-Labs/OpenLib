@@ -88,6 +88,8 @@ function makePhase5MockClients() {
     { firebase_uid: "p7ku3FYRMIbKjjgF0B9v12V609p1", supabase_user_id: ADMIN_UUID, alias_type: "primary" },
     { firebase_uid: "legacyGhQuarantine1", supabase_user_id: QUARANTINED_LEGACY_GH_UUID, alias_type: "quarantined_legacy" }
   ];
+  let failNextUserRecordUpdate = false;
+  let failNextUserRecordInsert = false;
 
   // Controlled token map to simulate various Supabase OAuth states safely
   const tokenUsers = new Map([
@@ -117,6 +119,16 @@ function makePhase5MockClients() {
       }
     ],
     [
+      "admin-github-only-jwt",
+      {
+        id: ADMIN_UUID,
+        email: "shared-admin@example.com",
+        email_confirmed_at: "2026-11-29T19:52:24Z",
+        identities: [{ provider: "github", id: "gh-admin-link-1" }],
+        user_metadata: {}, app_metadata: { provider: "github" }
+      }
+    ],
+    [
       "new-github-jwt",
       {
         id: NEW_GITHUB_UUID,
@@ -136,6 +148,17 @@ function makePhase5MockClients() {
         identities: [{ provider: "github", id: "gh-collision-1" }],
         // Attempt privilege escalation via user_metadata.role
         user_metadata: { full_name: "Matching Email GitHub", role: "admin" },
+        app_metadata: { provider: "github" }
+      }
+    ],
+    [
+      "unverified-same-email-jwt",
+      {
+        id: "44444444-5555-4666-8777-888888888888",
+        email: "shared-admin@example.com",
+        email_confirmed_at: null,
+        identities: [{ provider: "github", id: "gh-unverified-1" }],
+        user_metadata: { role: "admin" },
         app_metadata: { provider: "github" }
       }
     ]
@@ -175,6 +198,10 @@ function makePhase5MockClients() {
               profiles.set(item.id, { bio: "", website: "", preferences: { categories: [], platforms: [] }, ...item });
             }
             if (tableName === "user_records") {
+              if (failNextUserRecordInsert) {
+                failNextUserRecordInsert = false;
+                return resolve({ data: null, error: { message: "simulated insert failure" } });
+              }
               if (userRecords.has(item.profile_id)) return resolve({ data: null, error: { message: "duplicate user_record" } });
               userRecords.set(item.profile_id, {
                 reputation_score: 0,
@@ -189,6 +216,10 @@ function makePhase5MockClients() {
           return resolve({ data: items, error: null });
         }
         if (updatePayload && tableName === "user_records") {
+          if (failNextUserRecordUpdate) {
+            failNextUserRecordUpdate = false;
+            return resolve({ data: null, error: { message: "simulated write failure" } });
+          }
           const matched = rows.filter((r) => filters.every((fn) => fn(r)));
           for (const m of matched) {
             userRecords.set(m.profile_id, { ...m, ...updatePayload });
@@ -206,6 +237,8 @@ function makePhase5MockClients() {
     profiles,
     userRecords,
     aliases,
+    failNextUserRecordUpdate() { failNextUserRecordUpdate = true; },
+    failNextUserRecordInsert() { failNextUserRecordInsert = true; },
     createUserClient(_cfg, token) {
       return {
         auth: {
@@ -257,7 +290,8 @@ test("Phase 5A config flag defaults OFF, never leaks secrets, and keeps Stage C 
   const pkceSrc = fs.readFileSync(path.join(process.cwd(), "public", "supabase-client.js"), "utf8");
   assert.match(pkceSrc, /flowType:\s*['"]pkce['"]/);
   assert.match(pkceSrc, /persistSession:\s*true/);
-  assert.match(pkceSrc, /detectSessionInUrl:\s*true/);
+  assert.match(pkceSrc, /detectSessionInUrl:\s*false/);
+  assert.match(fs.readFileSync(path.join(__dirname, "../public/js/core/supabase-facade.js"), "utf8"), /exchangeCodeForSession/);
 });
 
 test("Phase 5A gated OFF hides GitHub UI in SSR and blocks standalone GitHub auth without breaking Google", async () => {
@@ -307,6 +341,13 @@ test("Phase 5A gated OFF hides GitHub UI in SSR and blocks standalone GitHub aut
       body: JSON.stringify({ provider: "github.com", confirmed: true })
     });
     assert.equal(linkIntentOff.status, 403);
+    const disabledOnlyMethod = await fetch(`${baseUrl}/api/auth/identities/unlink`, {
+      method: "POST",
+      headers: { Authorization: "Bearer admin-github-only-jwt", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "google.com", confirmed: true })
+    });
+    assert.equal(disabledOnlyMethod.status, 409);
+    assert.deepEqual(mock.userRecords.get(ADMIN_UUID).linked_providers, ["google.com"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -346,7 +387,16 @@ test("Phase 5A gated ON enforces isolated provisioning, anti-email-merge, explic
     });
     assert.equal(unprovSession.status, 403);
 
-    // 3. Explicit POST /api/auth/provision creates isolated GitHub profile & user_record
+    // A partial profile insert is recoverable without creating another identity or changing its UUID.
+    mock.failNextUserRecordInsert();
+    const partialProvision = await fetch(`${baseUrl}/api/auth/provision`, {
+      method: "POST", headers: { Authorization: "Bearer new-github-jwt" }
+    });
+    assert.equal(partialProvision.status, 500);
+    assert.equal(mock.profiles.has(NEW_GITHUB_UUID), true);
+    assert.equal(mock.userRecords.has(NEW_GITHUB_UUID), false);
+
+    // 3. Explicit retry creates the missing user_record for the same UUID.
     const provRes = await fetch(`${baseUrl}/api/auth/provision`, {
       method: "POST",
       headers: { Authorization: "Bearer new-github-jwt" }
@@ -379,6 +429,15 @@ test("Phase 5A gated ON enforces isolated provisioning, anti-email-merge, explic
     assert.equal(collisionProv.authFlags.isSiteAdmin, false);
     assert.equal(mock.userRecords.get(ADMIN_UUID).primary_provider, "google.com");
     assert.deepEqual(mock.userRecords.get(ADMIN_UUID).linked_providers, ["google.com"]);
+
+    const unverifiedRes = await fetch(`${baseUrl}/api/auth/provision`, {
+      method: "POST", headers: { Authorization: "Bearer unverified-same-email-jwt" }
+    });
+    assert.equal(unverifiedRes.status, 200);
+    const unverified = await unverifiedRes.json();
+    assert.equal(unverified.user.id, "44444444-5555-4666-8777-888888888888");
+    assert.equal(unverified.userRecord.role, "user");
+    assert.equal(mock.profiles.get(ADMIN_UUID).email, "shared-admin@example.com");
 
     // 5. Explicit authenticated linking confirmation requirements
     const linkNoConfirm = await fetch(`${baseUrl}/api/auth/identities/link-intent`, {
@@ -437,6 +496,23 @@ test("Phase 5A gated ON enforces isolated provisioning, anti-email-merge, explic
     });
     assert.equal(soleUnlink.status, 400);
 
+    const stillLinked = await fetch(`${baseUrl}/api/auth/identities/unlink`, {
+      method: "POST",
+      headers: { Authorization: "Bearer admin-linked-dual-jwt", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "github.com", confirmed: true })
+    });
+    assert.equal(stillLinked.status, 409);
+    assert.deepEqual(mock.userRecords.get(ADMIN_UUID).linked_providers, ["google.com", "github.com"]);
+
+    mock.failNextUserRecordUpdate();
+    const failedReconcile = await fetch(`${baseUrl}/api/auth/identities/unlink`, {
+      method: "POST",
+      headers: { Authorization: "Bearer admin-google-jwt", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "github.com", confirmed: true })
+    });
+    assert.equal(failedReconcile.status, 503);
+    assert.deepEqual(mock.userRecords.get(ADMIN_UUID).linked_providers, ["google.com", "github.com"]);
+
     const secondaryUnlink = await fetch(`${baseUrl}/api/auth/identities/unlink`, {
       method: "POST",
       headers: {
@@ -450,6 +526,20 @@ test("Phase 5A gated ON enforces isolated provisioning, anti-email-merge, explic
     assert.deepEqual(unlinkedData.linkedProviders, ["google.com"]);
     assert.equal(unlinkedData.primaryProvider, "google.com");
     assert.equal(mock.userRecords.get(ADMIN_UUID).role, "admin");
+    assert.equal(mock.userRecords.get(ADMIN_UUID).legacy_firebase_uid, "p7ku3FYRMIbKjjgF0B9v12V609p1");
+    const retryReconcile = await fetch(`${baseUrl}/api/auth/identities/unlink`, {
+      method: "POST",
+      headers: { Authorization: "Bearer admin-google-jwt", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "github.com", confirmed: true })
+    });
+    assert.equal(retryReconcile.status, 200);
+    assert.deepEqual(mock.userRecords.get(ADMIN_UUID).linked_providers, ["google.com"]);
+
+    mock.failNextUserRecordUpdate();
+    const failedSessionSync = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: { Authorization: "Bearer admin-google-jwt" }
+    });
+    assert.equal(failedSessionSync.status, 503);
 
     // 8. Quarantined legacy Firebase GitHub account & alias are completely untouched
     const quarantineSnapshotAfter = {
@@ -481,6 +571,8 @@ test("Phase 5A client supabase-facade enforces feature gate, friendly link confl
   const signInCalls = [];
   let mockIdentities = [{ provider: "google", id: "goog-1" }];
   let duplicateNext = false;
+  let unlinkCalls = 0;
+  let failPostUnlinkVerification = false;
 
   global.window = {
     location: { origin: "https://openlib.app", href: "https://openlib.app/", pathname: "/" },
@@ -515,6 +607,12 @@ test("Phase 5A client supabase-facade enforces feature gate, friendly link confl
                 error: null
               };
             },
+            async getUser() {
+              if (failPostUnlinkVerification && unlinkCalls > 0) {
+                return { data: { user: null }, error: { message: "verification unavailable" } };
+              }
+              return { data: { user: { id: ADMIN_UUID, identities: mockIdentities } }, error: null };
+            },
             async signInWithOAuth(opts) {
               signInCalls.push(opts);
               return { data: {}, error: null };
@@ -527,6 +625,7 @@ test("Phase 5A client supabase-facade enforces feature gate, friendly link confl
               return { data: {}, error: null };
             },
             async unlinkIdentity(ident) {
+              unlinkCalls += 1;
               mockIdentities = mockIdentities.filter((i) => i.provider !== ident.provider);
               return { error: null };
             }
@@ -543,6 +642,11 @@ test("Phase 5A client supabase-facade enforces feature gate, friendly link confl
     assert.equal(facade.isGitHubAuthEnabled(), false);
     await assert.rejects(() => facade.signInWithGitHub(), /disabled/i);
 
+    mockIdentities = [{ provider: "google", id: "goog-1" }, { provider: "github", id: "gh-1" }];
+    await assert.rejects(() => facade.unlinkProviderFromCurrentUser("google.com"), /Keep Google connected/i);
+    assert.equal(unlinkCalls, 0);
+    mockIdentities = [{ provider: "google", id: "goog-1" }];
+
     global.window.__OPENLIB_PUBLIC_CONFIG__.githubOAuthEnabled = true;
     assert.equal(facade.isGitHubAuthEnabled(), true);
     await facade.signInWithGitHub();
@@ -550,6 +654,13 @@ test("Phase 5A client supabase-facade enforces feature gate, friendly link confl
     assert.equal(signInCalls[0].provider, "github");
 
     await assert.rejects(() => facade.unlinkProviderFromCurrentUser("google.com"), /only remaining sign-in method/i);
+
+    mockIdentities = [{ provider: "google", id: "goog-1" }, { provider: "github", id: "gh-1" }];
+    failPostUnlinkVerification = true;
+    await assert.rejects(() => facade.unlinkProviderFromCurrentUser("github.com"), (err) => err.code === "auth/unlink-needs-reconciliation");
+    assert.equal(unlinkCalls, 1);
+    assert.deepEqual(mockIdentities.map((i) => i.provider), ["google"]);
+    failPostUnlinkVerification = false;
 
     duplicateNext = true;
     await assert.rejects(

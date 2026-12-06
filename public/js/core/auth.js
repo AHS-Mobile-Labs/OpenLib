@@ -5,6 +5,7 @@ import {
   signOutUser,
   onUserAuthStateChanged,
   completeRedirectSignIn,
+  consumePostLoginPath,
   getAccessToken,
   refreshAccessToken
 } from "/js/core/supabase-facade.js";
@@ -42,6 +43,8 @@ let _userRecord = null;
 let _permissions = null;
 let _authFlags = {};
 let _authReady = false;
+let _authError = null;
+const _sessionLoads = new Map();
 const _listeners = new Set();
 
 export function getAuthState() {
@@ -50,7 +53,8 @@ export function getAuthState() {
     userRecord: _userRecord,
     permissions: _permissions,
     authFlags: _authFlags,
-    authReady: _authReady
+    authReady: _authReady,
+    authError: _authError
   };
 }
 
@@ -62,6 +66,7 @@ export async function refreshAuthSession() {
     return getAuthState();
   }
   const res = await apiFetch("/api/auth/session", { requireAuth: true });
+  if (!res?.userRecord || res?.user?.id !== _currentUser.id) throw new Error("OpenLib session could not be verified.");
   _userRecord = res?.userRecord || null;
   _permissions = res?.permissions || null;
   _authFlags = res?.authFlags || {};
@@ -121,7 +126,7 @@ function renderAuthUI() {
   const role = _userRecord?.role || "user";
   const canModerate = ["maintainer", "openlib-team", "admin"].includes(role);
 
-  if (_currentUser) {
+  if (_currentUser && _userRecord) {
     if (trigger) trigger.dataset.authState = "signed-in";
     if (label) label.textContent = _currentUser.displayName?.split(" ")[0] || "Account";
     if (iconWrap) {
@@ -208,6 +213,7 @@ export async function handleSignOut() {
     _userRecord = null;
     _permissions = null;
     _authFlags = {};
+    _authError = null;
     renderAuthUI();
     for (const cb of _listeners) cb(getAuthState());
     showToast("Signed out");
@@ -216,47 +222,93 @@ export async function handleSignOut() {
   }
 }
 
-export async function initAuth() {
+async function loadOpenLibSession(user) {
+  if (!user?.id) throw new Error("A Supabase session is required.");
+  if (_sessionLoads.has(user.id)) return _sessionLoads.get(user.id);
+  const pending = (async () => {
+    let res;
+    try {
+      res = await apiFetch("/api/auth/session", { requireAuth: true });
+    } catch (sessionErr) {
+      if (sessionErr?.status === 403 && /not provisioned/i.test(sessionErr.message || "")) {
+        res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true });
+      } else {
+        throw sessionErr;
+      }
+    }
+    if (!res?.userRecord || res?.user?.id !== user.id) throw new Error("OpenLib session could not be verified.");
+    if (_currentUser?.id === user.id) {
+      _userRecord = res.userRecord;
+      _permissions = res.permissions || null;
+      _authFlags = res.authFlags || {};
+      _authError = null;
+      _authReady = true;
+      renderAuthUI();
+      for (const cb of _listeners) cb(getAuthState());
+    }
+    return res;
+  })();
+  _sessionLoads.set(user.id, pending);
+  try { return await pending; } finally { _sessionLoads.delete(user.id); }
+}
+
+export async function completeOAuthCallback() {
+  let user;
+  try {
+    user = await completeRedirectSignIn();
+    if (!user || !getAccessToken()) throw new Error("A valid Supabase session is required.");
+  } catch (err) {
+    _authError = { kind: "exchange", message: err?.message || "Sign-in failed. Please start again." };
+    throw Object.assign(new Error(_authError.message), { code: "auth/code-exchange" });
+  }
+  _currentUser = user;
+  try {
+    await loadOpenLibSession(user);
+    if (_currentUser?.id !== user.id || !_userRecord || !getAccessToken()) {
+      throw new Error("The authenticated session changed during account setup.");
+    }
+    return consumePostLoginPath();
+  } catch (_) {
+    _authError = { kind: "provision", message: "Your identity connected, but OpenLib could not finish account setup. Retry account setup using this session." };
+    throw Object.assign(new Error(_authError.message), { code: "auth/provision-failed" });
+  }
+}
+
+export async function initAuth({ handleRedirect = true } = {}) {
   document.getElementById("google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
   document.getElementById("github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
   document.getElementById("drawer-google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
   document.getElementById("drawer-github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
   document.getElementById("drawer-signout-btn")?.addEventListener("click", handleSignOut);
 
-  completeRedirectSignIn().catch((err) => {
-    showToast(err?.message || "Authentication could not be completed.");
-  });
+  if (handleRedirect) completeRedirectSignIn().catch((err) => showToast(err?.message || "Authentication could not be completed."));
 
   onUserAuthStateChanged(async (user) => {
+    if (_currentUser?.id !== user?.id) {
+      _userRecord = null;
+      _permissions = null;
+      _authFlags = {};
+      _authReady = false;
+    }
     _currentUser = user;
     if (user) {
       try {
-        let res;
-        try {
-          res = await apiFetch("/api/auth/session", { requireAuth: true });
-        } catch (sessionErr) {
-          if (sessionErr?.status === 403 && /not provisioned/i.test(sessionErr.message || "")) {
-            res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true });
-          } else {
-            throw sessionErr;
-          }
-        }
-        _userRecord = res?.userRecord || null;
-        _permissions = res?.permissions || null;
-        _authFlags = res?.authFlags || {};
+        await loadOpenLibSession(user);
       } catch (err) {
+        if (_currentUser?.id !== user.id) return;
         _userRecord = null;
         _permissions = null;
         _authFlags = {};
-        if (err?.status === 403) {
-          showToast(err.message || "Authentication could not be verified.");
-        }
+        _authError = { kind: "provision", message: "OpenLib could not verify account setup. Please retry." };
+        if (window.location.pathname !== "/auth/callback") showToast(_authError.message);
       }
     } else {
       _userRecord = null;
       _permissions = null;
       _authFlags = {};
+      _authError = null;
     }
+    if (_currentUser?.id !== user?.id) return;
     _authReady = true;
     renderAuthUI();
     for (const cb of _listeners) cb(getAuthState());

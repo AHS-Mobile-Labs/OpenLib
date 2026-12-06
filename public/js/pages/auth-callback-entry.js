@@ -1,18 +1,43 @@
 import { initTheme } from "/js/core/theme.js";
 import { initNavigation } from "/js/core/nav.js";
-import { initAuth, onAuthChange, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
-import { escHtml } from "/js/core/utils.js";
+import { initAuth, completeOAuthCallback, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 
-const POST_LOGIN_PATH_KEY = "openlib_post_login_path";
+const CALLBACK_FAILURE_KEY = "openlib_callback_failure";
 
-function peekSavedRedirect() {
+function savedFailure() {
   try {
-    const next = sessionStorage.getItem(POST_LOGIN_PATH_KEY);
-    if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/auth/callback")) {
-      return next;
-    }
-  } catch (_) {}
-  return "/";
+    const kind = sessionStorage.getItem(CALLBACK_FAILURE_KEY);
+    return kind === "provision" || kind === "exchange" ? kind : null;
+  } catch (_) { return null; }
+}
+
+function showFailure(statusBox, kind) {
+  if (!statusBox) return;
+  const canRetry = kind === "provision";
+  statusBox.innerHTML = `
+    <h1>${canRetry ? "Account setup needs another try" : "Sign-in could not be completed"}</h1>
+    <p class="muted-note">${canRetry
+      ? "Your identity connected, but OpenLib could not finish account setup. Retry using this session."
+      : "The sign-in attempt did not create a valid session. Start a new sign-in to continue."}</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center">
+      ${canRetry ? '<button type="button" class="btn btn-primary" id="auth-callback-retry">Retry account setup</button>' : renderSignInButtonsHtml()}
+      <a href="/" class="btn btn-secondary">Return Home</a>
+    </div>`;
+  if (!canRetry) bindSignInButtons(statusBox);
+  if (canRetry) statusBox.querySelector("#auth-callback-retry")?.addEventListener("click", () => runCallback(statusBox));
+}
+
+async function runCallback(statusBox) {
+  if (statusBox) statusBox.innerHTML = '<h1>Checking your account...</h1><p class="muted-note">Please wait.</p>';
+  try {
+    const nextPath = await completeOAuthCallback();
+    try { sessionStorage.removeItem(CALLBACK_FAILURE_KEY); } catch (_) {}
+    window.location.replace(nextPath);
+  } catch (err) {
+    const kind = err?.code === "auth/provision-failed" ? "provision" : "exchange";
+    try { sessionStorage.setItem(CALLBACK_FAILURE_KEY, kind); } catch (_) {}
+    showFailure(statusBox, kind);
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -20,29 +45,11 @@ document.addEventListener("DOMContentLoaded", () => {
   initNavigation();
 
   const statusBox = document.getElementById("auth-callback-status");
+  initAuth({ handleRedirect: false });
   const url = new URL(window.location.href);
-  const errCode = url.searchParams.get("error") || "";
-  const errDesc = url.searchParams.get("error_description") || errCode;
-  const nextPath = peekSavedRedirect();
-
-  if (errDesc && statusBox) {
-    const isCancelled = errCode === "access_denied" || /cancel|denied/i.test(errDesc);
-    statusBox.innerHTML = `
-      <h1>${isCancelled ? "Sign-in was cancelled" : "Sign-in could not be completed"}</h1>
-      <p class="muted-note">${escHtml(errDesc)}</p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center">
-        ${renderSignInButtonsHtml()}
-        <a href="/" class="btn btn-secondary">Return Home</a>
-      </div>`;
-    bindSignInButtons(statusBox);
-    initAuth();
-    return;
+  if (!url.searchParams.has("code") && !url.searchParams.has("error") && savedFailure()) {
+    showFailure(statusBox, savedFailure());
+  } else {
+    runCallback(statusBox);
   }
-
-  initAuth();
-  const stop = onAuthChange((auth) => {
-    if (!auth.authReady) return;
-    stop();
-    window.location.replace(nextPath);
-  });
 });
