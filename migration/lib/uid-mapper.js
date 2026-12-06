@@ -21,6 +21,9 @@ function bytesToUuid(buf) {
 
 function uuidv5(name, namespace = OPENLIB_DRYRUN_NAMESPACE) {
   const nsBytes = uuidToBytes(namespace);
+  // UUIDv5 specifies SHA-1 for stable identifier mapping. These UUIDs are
+  // database keys, never passwords, signatures, or authorization tokens.
+  // Changing the hash would change every existing Firebase-to-Supabase mapping.
   const hash = crypto.createHash("sha1").update(Buffer.concat([nsBytes, Buffer.from(name, "utf8")])).digest();
   hash[6] = (hash[6] & 0x0f) | 0x50; // version 5
   hash[8] = (hash[8] & 0x3f) | 0x80; // variant RFC 4122

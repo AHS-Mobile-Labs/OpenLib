@@ -1,7 +1,14 @@
 # Lightsail production deployment
 
 Source branch: `release/lightsail-production`. The private server checkout is
-`/var/www/openlib-production`, owned by `openlibprod`, with a mode-600 `.env`.
+`/var/www/openlib-production`. The proposed v2 layout keeps one protected
+`openlibprod:openlibprod` mode-600 environment file at
+`/etc/openlib-production/.env`, with `/etc/openlib-production` root-owned and
+traversable by the application user (mode 711 or 755).
+Every release has a `.env` symlink to that exact file. The application continues
+to load `.env` through its existing path. The current production environment
+file has **not** been moved; this layout must be prepared and verified before
+the v2 readiness marker is created.
 Node listens on `127.0.0.1:3200`. The HTTPS Nginx virtual host serves the AWS
 origin, while public DNS still points to Firebase until a separately approved
 cutover.
@@ -12,10 +19,15 @@ for the dedicated GitHub Actions SSH key. Version 2 accepts only
 It fetches only `release/lightsail-production` and requires the fetched tip to
 equal the SHA already validated by Actions. A new checkout is built in a separate
 directory under the mode-700, `openlibprod`-owned
-`/var/www/openlib-deployments`. The fetch URL is fixed to the OpenLib GitHub
-repository. Linux `renameat2(RENAME_EXCHANGE)` swaps the built directory with
-the live directory atomically. The prior checkout is kept under
-`/var/www/openlib-deployments/rollback-<SHA>-<timestamp>`. If PM2, Nginx, HTTPS, or API
+`/var/www/openlib-incoming`. The fetch URL is fixed to the OpenLib GitHub
+repository. The root-owned helper copies the built tree into a root-owned,
+mode-700 private sealing directory at `/var/www/.openlib-sealing`, normalizes
+permissions, and moves it into the root-owned release directory at
+`/var/www/openlib-releases`. It then verifies Git as the
+unprivileged `openlibprod` user. That parent and copied tree cannot be changed
+by the deployment user between verification and Linux
+`renameat2(RENAME_EXCHANGE)`. The prior checkout is kept under
+`/var/www/openlib-releases/rollback-<SHA>-<timestamp>`. If PM2, Nginx, HTTPS, or API
 health checks fail after the swap, the script exchanges the directories back
 and reloads the previous process. No database migration is part of deployment.
 
@@ -33,18 +45,21 @@ restricted deployment identity: `PRODUCTION_SSH_HOST`,
 `PRODUCTION_SSH_PRIVATE_KEY`, and `PRODUCTION_SSH_KNOWN_HOSTS`. Do not use the
 administrator's Lightsail login key. On the server, an administrator must
 install the reviewed script as root-owned mode 755 at the forced-command path,
-create the dedicated deployment directory as `openlibprod` mode 700, and grant
-`openlibprod` only `NOPASSWD: /usr/sbin/nginx -t` through a validated sudoers
-file. This narrow Nginx test grant is installed and validated; it does not
-permit Nginx reloads or directory swaps.
+install the reviewed helper as root-owned mode 755 at
+`/usr/local/sbin/openlib-atomic-exchange`, create
+`/var/www/openlib-incoming` as `openlibprod:openlibprod` mode 700 and
+`/var/www/openlib-releases` as `root:root` mode 755 and
+`/var/www/.openlib-sealing` as `root:root` mode 700, and grant `openlibprod` only
+`NOPASSWD: /usr/sbin/nginx -t` and this exact helper path through validated
+sudoers rules. The existing narrow Nginx test grant is installed and validated.
+Neither permission permits an arbitrary shell or an Nginx reload.
 
-**Current activation blocker:** `/var/www` is root-owned mode 755, so
-`openlibprod` cannot exchange the live directory. The v2 script checks this
-permission and stops before building a candidate. Do not make `/var/www`
-generally writable. A separate, reviewed root-owned fixed-path swap helper or
-a one-time live-pointer migration needs explicit approval before this deployment
-mechanism can be enabled. The v2 forced command has not been installed on the
-server and neither readiness gate should be enabled.
+**Current activation blocker:** the stable environment file layout, helper,
+and v2 forced command have not been installed or verified on production.
+`/var/www` remains root-owned mode 755;
+do not make it generally writable. The GitHub readiness variable and the
+root-owned server readiness marker must remain disabled until an approved
+production release is ready.
 
 An operator with the restricted deployment key can request
 `rollback-production <previous-full-SHA>` through the same forced command.
