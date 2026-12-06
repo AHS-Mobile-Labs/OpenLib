@@ -5,6 +5,8 @@ import {
   signOutUser,
   onUserAuthStateChanged,
   completeRedirectSignIn,
+  restoreCurrentSession,
+  consumePostLoginPath,
   getAccessToken,
   refreshAccessToken
 } from "/js/core/supabase-facade.js";
@@ -42,7 +44,25 @@ let _userRecord = null;
 let _permissions = null;
 let _authFlags = {};
 let _authReady = false;
+let _authError = null;
+let _authLifetime = 0;
+const _sessionLoads = new Map();
+const _publishedFailureLoads = new WeakSet();
 const _listeners = new Set();
+
+function invalidateAuthLifetime() {
+  _authLifetime += 1;
+  _sessionLoads.clear();
+}
+
+function providerSignature(user) {
+  if (!user) return "";
+  const providers = (user.providerData || [])
+    .map((p) => `${p?.providerId || ""}:${p?.id || ""}`)
+    .filter(Boolean)
+    .sort();
+  return providers.join("|");
+}
 
 export function getAuthState() {
   return {
@@ -50,7 +70,8 @@ export function getAuthState() {
     userRecord: _userRecord,
     permissions: _permissions,
     authFlags: _authFlags,
-    authReady: _authReady
+    authReady: _authReady,
+    authError: _authError
   };
 }
 
@@ -62,6 +83,7 @@ export async function refreshAuthSession() {
     return getAuthState();
   }
   const res = await apiFetch("/api/auth/session", { requireAuth: true });
+  if (!res?.userRecord || res?.user?.id !== _currentUser.id) throw new Error("OpenLib session could not be verified.");
   _userRecord = res?.userRecord || null;
   _permissions = res?.permissions || null;
   _authFlags = res?.authFlags || {};
@@ -80,8 +102,8 @@ export async function getBearerToken() {
   return getAccessToken() || (await refreshAccessToken().catch(() => null));
 }
 
-export async function apiFetch(url, { method = "GET", body, requireAuth = false } = {}) {
-  const token = await getBearerToken();
+export async function apiFetch(url, { method = "GET", body, requireAuth = false, token: explicitToken } = {}) {
+  const token = explicitToken !== undefined ? explicitToken : await getBearerToken();
   if (requireAuth && !token) {
     const err = new Error("Please sign in to continue.");
     err.code = "auth/required";
@@ -121,7 +143,7 @@ function renderAuthUI() {
   const role = _userRecord?.role || "user";
   const canModerate = ["maintainer", "openlib-team", "admin"].includes(role);
 
-  if (_currentUser) {
+  if (_currentUser && _userRecord) {
     if (trigger) trigger.dataset.authState = "signed-in";
     if (label) label.textContent = _currentUser.displayName?.split(" ")[0] || "Account";
     if (iconWrap) {
@@ -204,59 +226,184 @@ export async function handleGitHubSignIn(triggerBtn) {
 export async function handleSignOut() {
   try {
     await signOutUser();
+    const alreadyCleared = _currentUser === null && _userRecord === null && _authReady && _authError === null;
+    invalidateAuthLifetime();
     _currentUser = null;
     _userRecord = null;
     _permissions = null;
     _authFlags = {};
-    renderAuthUI();
-    for (const cb of _listeners) cb(getAuthState());
+    _authError = null;
+    if (!alreadyCleared) {
+      _authReady = true;
+      renderAuthUI();
+      for (const cb of _listeners) cb(getAuthState());
+    }
     showToast("Signed out");
   } catch (err) {
     showToast(err?.message || "Sign out failed.");
   }
 }
 
-export async function initAuth() {
+function loadOpenLibSession(user) {
+  if (!user?.id) return Promise.reject(new Error("A Supabase session is required."));
+  const lifetime = _authLifetime;
+  const loadKey = `${lifetime}:${user.id}`;
+  if (_sessionLoads.has(loadKey)) return _sessionLoads.get(loadKey);
+  const pending = (async () => {
+    const attemptToken = await getBearerToken();
+    if (!attemptToken) {
+      const err = new Error("Please sign in to continue.");
+      err.code = "auth/required";
+      throw err;
+    }
+    let res;
+    try {
+      res = await apiFetch("/api/auth/session", { requireAuth: true, token: attemptToken });
+    } catch (sessionErr) {
+      if (sessionErr?.status === 403 && /not provisioned/i.test(sessionErr.message || "")) {
+        if (_authLifetime !== lifetime || _currentUser?.id !== user.id) {
+          const staleErr = new Error("The authenticated session changed during account setup.");
+          staleErr.code = "auth/stale-session";
+          throw staleErr;
+        }
+        res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true, token: attemptToken });
+      } else {
+        throw sessionErr;
+      }
+    }
+    if (!res?.userRecord || res?.user?.id !== user.id) throw new Error("OpenLib session could not be verified.");
+    if (_authLifetime === lifetime && _currentUser?.id === user.id) {
+      _userRecord = res.userRecord;
+      _permissions = res.permissions || null;
+      _authFlags = res.authFlags || {};
+      _authError = null;
+      _authReady = true;
+      renderAuthUI();
+      for (const cb of _listeners) cb(getAuthState());
+    }
+    return res;
+  })().finally(() => {
+    if (_sessionLoads.get(loadKey) === pending) {
+      _sessionLoads.delete(loadKey);
+    }
+  });
+  _sessionLoads.set(loadKey, pending);
+  return pending;
+}
+
+function setActiveSessionUser(user) {
+  if (_currentUser?.id !== user.id) {
+    invalidateAuthLifetime();
+    _userRecord = null;
+    _permissions = null;
+    _authFlags = {};
+    _authReady = false;
+  }
+  _currentUser = user;
+}
+
+export async function completeOAuthCallback() {
+  let user;
+  try {
+    user = await completeRedirectSignIn();
+    if (!user || !getAccessToken()) throw new Error("A valid Supabase session is required.");
+  } catch (err) {
+    _authError = { kind: "exchange", message: err?.message || "Sign-in failed. Please start again." };
+    throw Object.assign(new Error(_authError.message), { code: "auth/code-exchange" });
+  }
+  setActiveSessionUser(user);
+  return finishOAuthProvisioning(user);
+}
+
+export async function retryOAuthProvisioning({ expectedUid } = {}) {
+  let user;
+  try {
+    const restored = await restoreCurrentSession();
+    user = restored?.user;
+    if (!user || !getAccessToken()) throw new Error("No active Supabase session");
+  } catch (err) {
+    if (err?.code === "auth/verification-unavailable") {
+      throw Object.assign(new Error(err.message), { code: "auth/provision-failed", uid: expectedUid || null });
+    }
+    throw Object.assign(new Error("Your sign-in session is missing or expired. Start a new sign-in."), { code: "auth/session-missing" });
+  }
+  if (expectedUid && user.id !== expectedUid) {
+    throw Object.assign(
+      new Error("A different account is signed in on this browser. Switch back to the original account to retry setup, or start a new sign-in."),
+      { code: "auth/account-mismatch", expectedUid, actualUid: user.id }
+    );
+  }
+  setActiveSessionUser(user);
+  return finishOAuthProvisioning(user);
+}
+
+async function finishOAuthProvisioning(user) {
+  const lifetime = _authLifetime;
+  try {
+    await loadOpenLibSession(user);
+    if (_authLifetime !== lifetime || _currentUser?.id !== user.id || !_userRecord || !getAccessToken()) {
+      throw new Error("The authenticated session changed during account setup.");
+    }
+    return consumePostLoginPath();
+  } catch (_) {
+    const message = "Your identity connected, but OpenLib could not finish account setup. Retry account setup using this session.";
+    if (_authLifetime === lifetime && _currentUser?.id === user.id) {
+      _authError = { kind: "provision", message };
+    }
+    throw Object.assign(new Error(message), { code: "auth/provision-failed", uid: user.id });
+  }
+}
+
+export async function initAuth({ handleRedirect = true } = {}) {
   document.getElementById("google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
   document.getElementById("github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
   document.getElementById("drawer-google-signin-btn")?.addEventListener("click", (e) => handleGoogleSignIn(e.currentTarget));
   document.getElementById("drawer-github-signin-btn")?.addEventListener("click", (e) => handleGitHubSignIn(e.currentTarget));
   document.getElementById("drawer-signout-btn")?.addEventListener("click", handleSignOut);
 
-  completeRedirectSignIn().catch((err) => {
-    showToast(err?.message || "Authentication could not be completed.");
-  });
+  if (handleRedirect) completeRedirectSignIn().catch((err) => showToast(err?.message || "Authentication could not be completed."));
 
   onUserAuthStateChanged(async (user) => {
+    const nextUserId = user?.id || null;
+    const prevUserId = _currentUser?.id || null;
+    const userChanged = prevUserId !== nextUserId;
+    const providersChanged = !userChanged && providerSignature(_currentUser) !== providerSignature(user);
+    if (userChanged || providersChanged) {
+      invalidateAuthLifetime();
+      _userRecord = null;
+      _permissions = null;
+      _authFlags = {};
+      _authReady = false;
+    } else if (!user && _authReady && _authError === null) {
+      return;
+    }
+    const lifetime = _authLifetime;
     _currentUser = user;
     if (user) {
+      if (!userChanged && !providersChanged && _authReady && _userRecord && _authError === null) {
+        return;
+      }
+      const loadPromise = loadOpenLibSession(user);
       try {
-        let res;
-        try {
-          res = await apiFetch("/api/auth/session", { requireAuth: true });
-        } catch (sessionErr) {
-          if (sessionErr?.status === 403 && /not provisioned/i.test(sessionErr.message || "")) {
-            res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true });
-          } else {
-            throw sessionErr;
-          }
-        }
-        _userRecord = res?.userRecord || null;
-        _permissions = res?.permissions || null;
-        _authFlags = res?.authFlags || {};
+        await loadPromise;
+        return;
       } catch (err) {
+        if (_authLifetime !== lifetime || _currentUser?.id !== user.id) return;
+        if (_publishedFailureLoads.has(loadPromise)) return;
+        _publishedFailureLoads.add(loadPromise);
         _userRecord = null;
         _permissions = null;
         _authFlags = {};
-        if (err?.status === 403) {
-          showToast(err.message || "Authentication could not be verified.");
-        }
+        _authError = { kind: "provision", message: "OpenLib could not verify account setup. Please retry." };
+        if (window.location.pathname !== "/auth/callback") showToast(_authError.message);
       }
     } else {
       _userRecord = null;
       _permissions = null;
       _authFlags = {};
+      _authError = null;
     }
+    if (_authLifetime !== lifetime || (_currentUser?.id || null) !== nextUserId) return;
     _authReady = true;
     renderAuthUI();
     for (const cb of _listeners) cb(getAuthState());
