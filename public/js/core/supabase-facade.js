@@ -57,6 +57,19 @@ function notifyAuthListeners(user) {
   }
 }
 
+function isRetryableAuthError(err) {
+  if (!err) return false;
+  const status = Number(err.status);
+  if (status === 429 || status >= 500 || status === 0) return true;
+  if (err.name === "AuthRetryableFetchError") return true;
+  return /network|fetch|timeout|temporar|unavailable|502|503|504/i.test(err.message || "");
+}
+
+function clearAndNotifySignedOut() {
+  setSessionState(null);
+  notifyAuthListeners(null);
+}
+
 function buildRedirectUrl() {
   try { sessionStorage.removeItem(CALLBACK_FAILURE_KEY); } catch (_) {}
   const currentPath = window.location.pathname + window.location.search + window.location.hash;
@@ -190,6 +203,7 @@ export async function unlinkProviderFromCurrentUser(providerId) {
   if (userError || !data?.user?.id || !Array.isArray(data.user.identities)) {
     throw new Error("Could not verify current sign-in methods. Please try again.");
   }
+  const originalUid = data.user.id;
   const identities = data.user.identities;
   if (identities.length <= 1) {
     throw new Error("Cannot unlink your only remaining sign-in method.");
@@ -208,24 +222,40 @@ export async function unlinkProviderFromCurrentUser(providerId) {
   if (error) throw new Error(error.message || "Could not unlink provider");
   try {
     const { data: verified, error: verifyError } = await client.auth.getUser();
-    if (verifyError || verified?.user?.id !== data.user.id || !Array.isArray(verified.user.identities)) {
+    if (!verifyError && verified?.user?.id && verified.user.id !== originalUid) {
+      clearAndNotifySignedOut();
+      const mismatchErr = new Error("Your active session changed in another tab. Sign back into that account and retry account sync.");
+      mismatchErr.code = "auth/session-changed";
+      throw mismatchErr;
+    }
+    if (verifyError || verified?.user?.id !== originalUid || !Array.isArray(verified.user.identities)) {
       throw new Error("Could not verify remaining sign-in methods");
     }
     if (verified.user.identities.some((i) => i.provider === targetName) || verified.user.identities.length < 1) {
       throw new Error("The provider change could not be verified");
     }
     const { data: refreshed, error: sessionError } = await client.auth.getSession();
-    if (sessionError || !refreshed?.session?.access_token || !refreshed.session.user?.id) {
-      throw new Error("Could not refresh the session");
-    }
-    if (refreshed.session.user.id !== verified.user.id) {
-      setSessionState(null);
-      notifyAuthListeners(null);
+    if (!sessionError && refreshed?.session?.user?.id && refreshed.session.user.id !== originalUid) {
+      clearAndNotifySignedOut();
       const mismatchErr = new Error("Your active session changed in another tab. Sign back into that account and retry account sync.");
       mismatchErr.code = "auth/session-changed";
       throw mismatchErr;
     }
-    return setSessionState({ ...refreshed.session, user: verified.user });
+    if (
+      sessionError ||
+      !refreshed?.session?.access_token ||
+      !refreshed.session.user?.id ||
+      (refreshed.session.expires_at && refreshed.session.expires_at * 1000 <= Date.now())
+    ) {
+      clearAndNotifySignedOut();
+      throw new Error("The provider was removed, but your session expired or could not be refreshed.");
+    }
+    const updatedUser = setSessionState({ ...refreshed.session, user: verified.user });
+    if (!updatedUser) {
+      notifyAuthListeners(null);
+      throw new Error("Could not refresh the session");
+    }
+    return updatedUser;
   } catch (innerErr) {
     if (innerErr?.code === "auth/session-changed") throw innerErr;
     const err = new Error("The provider may have been removed, but account verification did not finish. Retry account sync without unlinking again.");
@@ -248,7 +278,7 @@ export async function signOutUser() {
 export function getAccessToken() {
   if (!_currentSession) return null;
   if (_currentSession.expires_at && _currentSession.expires_at * 1000 <= Date.now()) {
-    setSessionState(null);
+    clearAndNotifySignedOut();
     return null;
   }
   return _currentSession.access_token || null;
@@ -256,35 +286,58 @@ export function getAccessToken() {
 
 export async function restoreCurrentSession() {
   const client = await initSupabaseClient();
-  const [
-    { data: userData, error: userError },
-    { data, error }
-  ] = await Promise.all([
-    client.auth.getUser(),
-    client.auth.getSession()
-  ]);
+  let userRes;
+  let sessionRes;
+  try {
+    [userRes, sessionRes] = await Promise.all([
+      client.auth.getUser(),
+      client.auth.getSession()
+    ]);
+  } catch (err) {
+    if (isRetryableAuthError(err)) {
+      const tempErr = new Error("Could not verify your session right now. Please retry.");
+      tempErr.code = "auth/verification-unavailable";
+      throw tempErr;
+    }
+    clearAndNotifySignedOut();
+    return null;
+  }
+  const { data: userData, error: userError } = userRes || {};
+  const { data, error } = sessionRes || {};
+  if (userError && isRetryableAuthError(userError)) {
+    const tempErr = new Error("Could not verify your session right now. Please retry.");
+    tempErr.code = "auth/verification-unavailable";
+    throw tempErr;
+  }
   if (userError || !userData?.user?.id || error || !data?.session?.access_token || !data.session.user?.id) {
-    setSessionState(null);
+    clearAndNotifySignedOut();
     return null;
   }
   if (data.session.user.id !== userData.user.id) {
-    setSessionState(null);
-    notifyAuthListeners(null);
+    clearAndNotifySignedOut();
     return null;
   }
   const session = { ...data.session, user: userData.user };
   const user = setSessionState(session);
-  return user ? { user, session } : null;
+  if (!user) {
+    notifyAuthListeners(null);
+    return null;
+  }
+  return { user, session };
 }
 
 export async function refreshAccessToken() {
   const client = await initSupabaseClient();
   const { data, error } = await client.auth.getSession();
   if (error || !data?.session) {
-    setSessionState(null);
+    clearAndNotifySignedOut();
     return null;
   }
-  setSessionState(data.session);
+  const user = setSessionState(data.session);
+  if (!user) {
+    notifyAuthListeners(null);
+    return null;
+  }
   return data.session.access_token || null;
 }
 

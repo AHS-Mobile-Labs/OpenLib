@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, refreshAuthSession, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
+import { apiFetch, getAuthState, onAuthChange, refreshAuthSession, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { isGitHubAuthEnabled, linkProviderToCurrentUser, unlinkProviderFromCurrentUser } from "/js/core/supabase-facade.js";
 import {
   escHtml,
@@ -26,6 +26,11 @@ function readPendingUnlinkMap() {
   try {
     const raw = JSON.parse(sessionStorage.getItem(PENDING_UNLINK_KEY) || "{}");
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    if (typeof raw.uid === "string" && raw.uid && VALID_UNLINK_PROVIDERS.has(raw.provider)) {
+      const migrated = { [raw.uid]: raw.provider };
+      writePendingUnlinkMap(migrated);
+      return migrated;
+    }
     const clean = {};
     for (const [uid, provider] of Object.entries(raw)) {
       if (uid && VALID_UNLINK_PROVIDERS.has(provider)) clean[uid] = provider;
@@ -180,8 +185,12 @@ initPageShell(() => {
   const root = document.getElementById("profile-root");
   if (!root) return;
   const boot = parseBootstrap();
+  let _profileLoadGen = 0;
+  let _unlinkOpGen = 0;
 
   const load = async (auth) => {
+    const loadGen = ++_profileLoadGen;
+    const unlinkGenAtStart = _unlinkOpGen;
     if (!auth.authReady && !boot.uid) return;
     const requestedUid = boot.uid || auth.user?.uid || "";
     if (!requestedUid) {
@@ -230,6 +239,7 @@ initPageShell(() => {
       isTrulyOwn ? apiFetch(`/api/users/${encodeURIComponent(resolvedUid)}/submissions`, { requireAuth: true }).catch(() => null) : Promise.resolve(null),
       !isTrulyOwn && auth.user ? apiFetch(`/api/users/${encodeURIComponent(resolvedUid)}/follow`, { requireAuth: true }).catch(() => null) : Promise.resolve(null)
     ]);
+    if (loadGen !== _profileLoadGen) return;
 
     const orgs = orgsRes?.organizations || [];
     const userApps = appsRes?.apps || [];
@@ -565,10 +575,12 @@ initPageShell(() => {
         reconcileUnlink(provider);
       });
     }
-    const supabaseProviders = new Set((auth.user?.providerData || []).map((p) => p?.providerId).filter(Boolean));
+    const liveUser = getAuthState().user || auth.user;
+    const supabaseProviders = new Set((liveUser?.providerData || []).map((p) => p?.providerId).filter(Boolean));
     const pendingProvider = isTrulyOwn ? pendingUnlinkFor(auth.user?.uid) : null;
     if (pendingProvider) {
-      if (supabaseProviders.has(pendingProvider)) {
+      const canClearObsolete = loadGen === _profileLoadGen && unlinkGenAtStart === _unlinkOpGen && liveUser?.uid === auth.user?.uid;
+      if (canClearObsolete && supabaseProviders.has(pendingProvider)) {
         clearPendingUnlink(auth.user.uid, pendingProvider);
       } else {
         showReconciliationRetry(pendingProvider);
@@ -588,13 +600,16 @@ initPageShell(() => {
         );
         if (!ok) return;
         btn.disabled = true;
+        _unlinkOpGen += 1;
         try {
           await unlinkProviderFromCurrentUser(provider);
+          _unlinkOpGen += 1;
           savePendingUnlink(auth.user.uid, provider);
           await reconcileUnlink(provider);
         } catch (err) {
           btn.disabled = false;
           if (err?.code === "auth/unlink-needs-reconciliation" || err?.code === "auth/session-changed") {
+            _unlinkOpGen += 1;
             savePendingUnlink(auth.user.uid, provider);
             if (err?.code === "auth/unlink-needs-reconciliation") {
               showReconciliationRetry(provider);

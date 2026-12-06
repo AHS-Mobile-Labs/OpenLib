@@ -252,14 +252,14 @@ test("callback Retry restores the session after code removal and preserves recov
   assert.equal(new URL(browser.location.href).searchParams.has("code"), false);
   browser.assertProvisionAttempts(1);
   assert.deepEqual(browser.exchanges, ["single-use"]);
-  assert.equal(browser.values.get(browser.marker), "provision");
+  assert.deepEqual(JSON.parse(browser.values.get(browser.marker)), { kind: "provision", uid: "11111111-2222-4333-8444-555555555555" });
   assert.deepEqual(browser.redirects, []);
 
   await browser.retry();
   assert.equal(browser.restoreCalls, 1);
   browser.assertProvisionAttempts(2);
   assert.deepEqual(browser.exchanges, ["single-use"]);
-  assert.equal(browser.values.get(browser.marker), "provision");
+  assert.deepEqual(JSON.parse(browser.values.get(browser.marker)), { kind: "provision", uid: "11111111-2222-4333-8444-555555555555" });
   assert.equal(browser.values.get(browser.pathKey), browser.destination);
   assert.deepEqual(browser.redirects, []);
 
@@ -276,7 +276,7 @@ test("callback Retry restores the session after code removal and preserves recov
 test("callback reload restores the persisted session and provisions despite duplicate auth events", async (t) => {
   const browser = mockCallbackBrowser(t);
   await browser.load("reload-initial");
-  assert.equal(browser.values.get(browser.marker), "provision");
+  assert.deepEqual(JSON.parse(browser.values.get(browser.marker)), { kind: "provision", uid: "11111111-2222-4333-8444-555555555555" });
   assert.equal(new URL(browser.location.href).search, "");
   assert.equal(browser.restoreCalls, 0);
   browser.assertProvisionAttempts(1);
@@ -374,8 +374,11 @@ test("auth lifetime isolates sign-out/re-sign-in and deduplicates listener notif
     supabase: { createClient() { return { auth: {
       async getUser() { return { data: { user: activeSession?.user || null }, error: null }; },
       async getSession() { return { data: { session: activeSession }, error: null }; },
-      async signOut() { activeSession = null; return { error: null }; },
-      async signOut() { return { error: null }; },
+      async signOut() {
+        activeSession = null;
+        if (authCallback) authCallback("SIGNED_OUT", null);
+        return { error: null };
+      },
       onAuthStateChange(cb) { authCallback = cb; return { data: { subscription: { unsubscribe() {} } } }; }
     } }; } }
   };
@@ -409,8 +412,9 @@ test("auth lifetime isolates sign-out/re-sign-in and deduplicates listener notif
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fetchCalls.length, 1);
 
-  // Sign out while request #0 is still pending, then sign back in as the same user.
+  // Sign out via the real SDK SIGNED_OUT transition while request #0 is still pending.
   await auth.handleSignOut();
+  assert.equal((await global.window.supabase.createClient().auth.getSession()).data.session, null);
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].user, null);
 
@@ -511,6 +515,12 @@ test("cross-tab account switch between getUser() and getSession() rejects mismat
     user: { id: "99999999-2222-4333-8444-555555555555", email: "b@example.com", identities: [{ provider: "google", id: "g-b" }] }
   };
 
+  const sessionA = {
+    access_token: "token-a",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: userA
+  };
+  let currentSession = sessionA;
   let getUserCalls = 0;
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
   global.sessionStorage = storage;
@@ -523,10 +533,10 @@ test("cross-tab account switch between getUser() and getSession() rejects mismat
     supabase: { createClient() { return { auth: {
       async getUser() {
         getUserCalls += 1;
-        // Call 1 (restoreCurrentSession): userA; Call 2 (unlink precheck): userA; Call 3 (unlink postcheck): userAVerifiedUnlinked
-        return { data: { user: getUserCalls === 3 ? userAVerifiedUnlinked : userA }, error: null };
+        // Calls 1-3 (restoreCurrentSession x3): userA; Call 4 (unlink precheck): userA; Call 5 (unlink postcheck): userAVerifiedUnlinked
+        return { data: { user: getUserCalls === 5 ? userAVerifiedUnlinked : userA }, error: null };
       },
-      async getSession() { return { data: { session: sessionB }, error: null }; },
+      async getSession() { return { data: { session: currentSession }, error: null }; },
       async unlinkIdentity() { return { error: null }; },
       onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; }
     } }; } }
@@ -541,10 +551,24 @@ test("cross-tab account switch between getUser() and getSession() rejects mismat
   await new Promise((resolve) => setImmediate(resolve));
   listenerEvents.length = 0;
 
+  // Establish active account A session first and confirm its token is present.
+  const valid = await facade.restoreCurrentSession();
+  assert.equal(valid.user.id, userA.id);
+  assert.equal(facade.getAccessToken(), "token-a");
+
+  // Simulate cross-tab switch to B in persisted session.
+  currentSession = sessionB;
   const restored = await facade.restoreCurrentSession();
   assert.equal(restored, null);
   assert.equal(facade.getAccessToken(), null);
   assert.equal(listenerEvents.at(-1), null);
+
+  // Restore A, confirm A's token is active, then simulate cross-tab switch to B during unlink.
+  currentSession = sessionA;
+  await facade.restoreCurrentSession();
+  assert.equal(facade.getAccessToken(), "token-a");
+  listenerEvents.length = 0;
+  currentSession = sessionB;
 
   await assert.rejects(
     () => facade.unlinkProviderFromCurrentUser("github.com"),
@@ -669,4 +693,460 @@ test("profile isolates per-user pending unlink records and clears obsolete retry
   assert.equal(storedAfterRelink[uidA], undefined);
   assert.equal(storedAfterRelink[uidB], "google.com");
   assert.equal(values.get("openlib_pending_unlink_reconciliation").includes("token"), false);
+});
+
+test("stale 403 session GET after account switch never POSTs provision with the new account's token", async (t) => {
+  const keys = ["window", "document", "fetch", "sessionStorage", "localStorage"];
+  const previous = keys.map((key) => Object.getOwnPropertyDescriptor(global, key));
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i]) Object.defineProperty(global, key, previous[i]);
+    else delete global[key];
+  }));
+
+  const userA = { id: "11111111-2222-4333-8444-555555555555", email: "a@example.com", identities: [{ provider: "google", id: "g-a" }] };
+  const userB = { id: "22222222-3333-4444-8555-666666666666", email: "b@example.com", identities: [{ provider: "google", id: "g-b" }] };
+  const sessionA = { access_token: "token-a", expires_at: Math.floor(Date.now() / 1000) + 3600, user: userA };
+  const sessionB = { access_token: "token-b", expires_at: Math.floor(Date.now() / 1000) + 3600, user: userB };
+  let authCallback;
+  let resolveGetA;
+  const calls = [];
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+
+  global.sessionStorage = storage;
+  global.localStorage = storage;
+  global.document = { getElementById: () => null, documentElement: { dataset: {} } };
+  global.window = {
+    location: { href: "https://www.openlib.online/profile", pathname: "/profile", origin: "https://www.openlib.online", search: "", hash: "" },
+    history: { replaceState() {} },
+    __OPENLIB_PUBLIC_CONFIG__: { supabaseUrl: "https://example.supabase.co", supabaseAnonKey: "test-public", githubOAuthEnabled: false },
+    supabase: { createClient() { return { auth: {
+      async getUser() { return { data: { user: userB }, error: null }; },
+      async getSession() { return { data: { session: sessionB }, error: null }; },
+      onAuthStateChange(cb) { authCallback = cb; return { data: { subscription: { unsubscribe() {} } } }; }
+    } }; } }
+  };
+  global.fetch = async (url, options) => {
+    calls.push([url, options.method || "GET", options.headers.Authorization]);
+    if (url === "/api/auth/session" && options.headers.Authorization === "Bearer token-a") {
+      return new Promise((resolve) => {
+        resolveGetA = () => resolve({ ok: false, status: 403, async json() { return { error: "Account is not provisioned" }; } });
+      });
+    }
+    if (url === "/api/auth/session" && options.headers.Authorization === "Bearer token-b") {
+      return { ok: true, status: 200, async json() { return { user: { id: userB.id }, userRecord: { uid: userB.id, role: "user" } }; } };
+    }
+    throw new Error(`Unexpected fetch ${url} with ${options.headers.Authorization}`);
+  };
+
+  const authUrl = new URL("js/core/auth.js", publicUrl);
+  authUrl.searchParams.set("testPage", "stale-provision-token");
+  const auth = await import(authUrl.href);
+  await auth.initAuth({ handleRedirect: false });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Start A's session load (holds token-a in flight), then switch to B before A's GET returns 403.
+  authCallback("SIGNED_IN", sessionA);
+  await new Promise((resolve) => setImmediate(resolve));
+  authCallback("SIGNED_IN", sessionB);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Now A's GET returns 403: A must NOT POST /api/auth/provision (especially not with B's token-b).
+  resolveGetA();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(calls, [
+    ["/api/auth/session", "GET", "Bearer token-a"],
+    ["/api/auth/session", "GET", "Bearer token-b"]
+  ]);
+  assert.equal(auth.getAuthState().user.id, userB.id);
+  assert.equal(auth.getAuthState().authError, null);
+});
+
+test("callback recovery binds to original account, preserves destination on mismatch, and handles temporary verification outage", async (t) => {
+  const keys = ["window", "document", "fetch", "sessionStorage", "localStorage"];
+  const previous = keys.map((key) => Object.getOwnPropertyDescriptor(global, key));
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i]) Object.defineProperty(global, key, previous[i]);
+    else delete global[key];
+  }));
+
+  const uidA = "11111111-2222-4333-8444-555555555555";
+  const uidB = "22222222-3333-4444-8555-666666666666";
+  const sessionA = { access_token: "token-a", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: uidA, identities: [{ provider: "google" }] } };
+  const sessionB = { access_token: "token-b", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: uidB, identities: [{ provider: "google" }] } };
+
+  const values = new Map([["openlib_post_login_path", "/profile?tab=saved"]]);
+  const redirects = [];
+  let activeSession = sessionA;
+  let verifyMode = "ok";
+  let provisionFail = true;
+  let onLoad;
+  let onRetry;
+  let markup = "";
+  const location = { origin: "https://www.openlib.online", href: "https://www.openlib.online/auth/callback?code=code-a", pathname: "/auth/callback", replace: (u) => redirects.push(u) };
+  const status = {
+    get innerHTML() { return markup; },
+    set innerHTML(v) { markup = v; onRetry = undefined; },
+    querySelectorAll() { return []; },
+    querySelector(sel) {
+      if (sel === "#auth-callback-retry" && markup.includes('id="auth-callback-retry"')) {
+        return { addEventListener(_e, cb) { onRetry = cb; } };
+      }
+      return null;
+    }
+  };
+  global.sessionStorage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, String(v)), removeItem: (k) => values.delete(k) };
+  global.localStorage = global.sessionStorage;
+  global.document = {
+    documentElement: { dataset: {} },
+    getElementById: (id) => id === "auth-callback-status" ? status : null,
+    addEventListener(e, cb) { if (e === "DOMContentLoaded") onLoad = cb; }
+  };
+  global.window = {
+    location,
+    history: { replaceState(_s, _t, next) { location.href = new URL(next, location.origin).href; } },
+    __OPENLIB_PUBLIC_CONFIG__: { supabaseUrl: "https://example.supabase.co", supabaseAnonKey: "test-public", githubOAuthEnabled: false },
+    supabase: { createClient() { return { auth: {
+      async exchangeCodeForSession() { return { data: { session: sessionA }, error: null }; },
+      async getUser() {
+        if (verifyMode === "outage") return { data: { user: null }, error: { status: 503, message: "Service temporarily unavailable" } };
+        return { data: { user: activeSession?.user || null }, error: null };
+      },
+      async getSession() { return { data: { session: activeSession }, error: null }; },
+      onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; }
+    } }; } }
+  };
+  global.fetch = async (url, options) => {
+    if (url === "/api/auth/session") return { ok: false, status: 403, async json() { return { error: "Account is not provisioned" }; } };
+    if (url === "/api/auth/provision") {
+      assert.equal(options.headers.Authorization, "Bearer token-a");
+      if (provisionFail) return { ok: false, status: 503, async json() { return { error: "DB down" }; } };
+      return { ok: true, status: 200, async json() { return { user: { id: uidA }, userRecord: { uid: uidA, role: "user" } }; } };
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+
+  const entry = new URL("js/pages/auth-callback-entry.js", publicUrl);
+  entry.searchParams.set("testPage", "callback-binding");
+  await import(entry.href);
+  onLoad();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Failure marker stores { kind: "provision", uid: uidA } without tokens.
+  const saved = JSON.parse(values.get("openlib_callback_failure"));
+  assert.deepEqual(saved, { kind: "provision", uid: uidA });
+  assert.equal(values.get("openlib_post_login_path"), "/profile?tab=saved");
+
+  // Cross-tab switch to B: retry must NOT provision B or consume A's destination.
+  activeSession = sessionB;
+  provisionFail = false;
+  onRetry();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(markup, /Different account active/);
+  assert.equal(values.get("openlib_post_login_path"), "/profile?tab=saved");
+  assert.deepEqual(JSON.parse(values.get("openlib_callback_failure")), { kind: "provision", uid: uidA });
+  assert.deepEqual(redirects, []);
+
+  // Temporary Supabase verification outage: retry stays available, not misclassified as expired.
+  activeSession = sessionA;
+  verifyMode = "outage";
+  onRetry();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(markup, /Account setup needs another try/);
+  assert.equal(typeof onRetry, "function");
+  assert.deepEqual(redirects, []);
+
+  // Recovery succeeds once A is active and verified.
+  verifyMode = "ok";
+  onRetry();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(values.has("openlib_callback_failure"), false);
+  assert.equal(values.has("openlib_post_login_path"), false);
+  assert.deepEqual(redirects, ["/profile?tab=saved"]);
+});
+
+test("shared failed provisioning publishes once, same-user provider changes propagate, and stale failure never overwrites B", async (t) => {
+  const keys = ["window", "document", "fetch", "sessionStorage", "localStorage"];
+  const previous = keys.map((key) => Object.getOwnPropertyDescriptor(global, key));
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i]) Object.defineProperty(global, key, previous[i]);
+    else delete global[key];
+  }));
+
+  const uidA = "11111111-2222-4333-8444-555555555555";
+  const uidB = "22222222-3333-4444-8555-666666666666";
+  const userAGoogle = { id: uidA, email: "a@example.com", identities: [{ provider: "google", id: "g-a" }] };
+  const userADual = { id: uidA, email: "a@example.com", identities: [{ provider: "google", id: "g-a" }, { provider: "github", id: "gh-a" }] };
+  const userB = { id: uidB, email: "b@example.com", identities: [{ provider: "google", id: "g-b" }] };
+  const sessionAGoogle = { access_token: "token-a", expires_at: Math.floor(Date.now() / 1000) + 3600, user: userAGoogle };
+  const sessionADual = { access_token: "token-a", expires_at: Math.floor(Date.now() / 1000) + 3600, user: userADual };
+  const sessionB = { access_token: "token-b", expires_at: Math.floor(Date.now() / 1000) + 3600, user: userB };
+
+  let authCallback;
+  let failA = true;
+  let linkedProviders = ["google.com"];
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+
+  global.sessionStorage = storage;
+  global.localStorage = storage;
+  global.document = { getElementById: () => null, documentElement: { dataset: {} } };
+  global.window = {
+    location: { href: "https://www.openlib.online/profile", pathname: "/profile", origin: "https://www.openlib.online", search: "", hash: "" },
+    history: { replaceState() {} },
+    __OPENLIB_PUBLIC_CONFIG__: { supabaseUrl: "https://example.supabase.co", supabaseAnonKey: "test-public", githubOAuthEnabled: true },
+    supabase: { createClient() { return { auth: {
+      async getUser() { return { data: { user: userAGoogle }, error: null }; },
+      async getSession() { return { data: { session: sessionAGoogle }, error: null }; },
+      onAuthStateChange(cb) { authCallback = cb; return { data: { subscription: { unsubscribe() {} } } }; }
+    } }; } }
+  };
+  let resolveSlowFailA;
+  global.fetch = async (url, options) => {
+    if (url === "/api/auth/session" && options.headers.Authorization === "Bearer token-a") {
+      if (failA === "delayed") {
+        return new Promise((resolve) => {
+          resolveSlowFailA = () => resolve({ ok: false, status: 503, async json() { return { error: "Delayed failure" }; } });
+        });
+      }
+      if (failA) return { ok: false, status: 503, async json() { return { error: "Temporary failure" }; } };
+      return { ok: true, status: 200, async json() { return { user: { id: uidA }, userRecord: { uid: uidA, role: "user", linkedProviders } }; } };
+    }
+    if (url === "/api/auth/session" && options.headers.Authorization === "Bearer token-b") {
+      return { ok: true, status: 200, async json() { return { user: { id: uidB }, userRecord: { uid: uidB, role: "user", linkedProviders: ["google.com"] } }; } };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const authUrl = new URL("js/core/auth.js", publicUrl);
+  authUrl.searchParams.set("testPage", "shared-fail-and-provider-change");
+  const auth = await import(authUrl.href);
+
+  const readyStates = [];
+  auth.onAuthChange((s) => { if (s.authReady) readyStates.push(s); });
+  await auth.initAuth({ handleRedirect: false });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Two duplicate auth events sharing one failed load publish the failure state only once.
+  authCallback("SIGNED_IN", sessionAGoogle);
+  authCallback("TOKEN_REFRESHED", sessionAGoogle);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readyStates.length, 1);
+  assert.equal(readyStates[0].authError.kind, "provision");
+
+  // Retry succeeds, then same-user provider identity change reaches subscribers.
+  failA = false;
+  authCallback("SIGNED_IN", sessionAGoogle);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readyStates.length, 2);
+  assert.deepEqual(readyStates[1].userRecord.linkedProviders, ["google.com"]);
+
+  linkedProviders = ["google.com", "github.com"];
+  authCallback("USER_UPDATED", sessionADual);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readyStates.length, 3);
+  assert.deepEqual(readyStates[2].userRecord.linkedProviders, ["google.com", "github.com"]);
+
+  // Stale callback failure for A cannot overwrite B's successful auth state.
+  failA = "delayed";
+  const pendingA = auth.completeOAuthCallback().catch((e) => e);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  authCallback("SIGNED_IN", sessionB);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  resolveSlowFailA();
+  const errA = await pendingA;
+  assert.equal(errA.code, "auth/provision-failed");
+  assert.equal(auth.getAuthState().user.id, uidB);
+  assert.equal(auth.getAuthState().authError, null);
+});
+
+test("expired session after completed unlink produces recoverable reconciliation state", async (t) => {
+  const keys = ["window", "document", "sessionStorage", "localStorage"];
+  const previous = keys.map((key) => Object.getOwnPropertyDescriptor(global, key));
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i]) Object.defineProperty(global, key, previous[i]);
+    else delete global[key];
+  }));
+
+  const uidA = "11111111-2222-4333-8444-555555555555";
+  const userA = { id: uidA, email: "a@example.com", identities: [{ provider: "google", id: "g-a" }, { provider: "github", id: "gh-a" }] };
+  const userAUnlinked = { id: uidA, email: "a@example.com", identities: [{ provider: "google", id: "g-a" }] };
+  const expiredSession = { access_token: "expired-token", expires_at: 1, user: userAUnlinked };
+  let getUserCalls = 0;
+
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+  global.sessionStorage = storage;
+  global.localStorage = storage;
+  global.document = { getElementById: () => null, documentElement: { dataset: {} } };
+  global.window = {
+    location: { href: "https://www.openlib.online/profile", pathname: "/profile", origin: "https://www.openlib.online", search: "", hash: "" },
+    history: { replaceState() {} },
+    __OPENLIB_PUBLIC_CONFIG__: { supabaseUrl: "https://example.supabase.co", supabaseAnonKey: "test-public", githubOAuthEnabled: true },
+    supabase: { createClient() { return { auth: {
+      async getUser() { getUserCalls += 1; return { data: { user: getUserCalls === 1 ? userA : userAUnlinked }, error: null }; },
+      async getSession() { return { data: { session: expiredSession }, error: null }; },
+      async unlinkIdentity() { return { error: null }; },
+      onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; }
+    } }; } }
+  };
+
+  const facadeUrl = new URL("js/core/supabase-facade.js", publicUrl);
+  facadeUrl.searchParams.set("testPage", "unlink-expired-session");
+  const facade = await import(facadeUrl.href);
+
+  await assert.rejects(
+    () => facade.unlinkProviderFromCurrentUser("github.com"),
+    (err) => err.code === "auth/unlink-needs-reconciliation"
+  );
+  assert.equal(facade.getAccessToken(), null);
+});
+
+test("legacy pending unlink format migrates and stale profile load cannot erase fresh pending unlink", async (t) => {
+  const keys = ["window", "document", "fetch", "sessionStorage", "localStorage"];
+  const previous = keys.map((key) => Object.getOwnPropertyDescriptor(global, key));
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i]) Object.defineProperty(global, key, previous[i]);
+    else delete global[key];
+  }));
+
+  const uidA = "11111111-2222-4333-8444-555555555555";
+  const values = new Map([
+    ["openlib_pending_unlink_reconciliation", JSON.stringify({ uid: uidA, provider: "github.com" })]
+  ]);
+  const storage = {
+    getItem: (k) => values.get(k) ?? null,
+    setItem: (k, v) => values.set(k, String(v)),
+    removeItem: (k) => values.delete(k)
+  };
+
+  let authChangeCb;
+  let domReadyCb;
+  let resolveSlowOrgs;
+  let identityMsgHtml = "";
+  let identityMsgHidden = true;
+  let unlinkClickHandler;
+  const rootEl = {
+    innerHTML: "",
+    querySelector(sel) {
+      if (sel === "#profile-identities-msg") {
+        return {
+          get hidden() { return identityMsgHidden; },
+          set hidden(v) { identityMsgHidden = v; },
+          className: "",
+          get innerHTML() { return identityMsgHtml; },
+          set innerHTML(v) { identityMsgHtml = v; },
+          querySelector() { return null; }
+        };
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === ".profile-unlink-provider-btn") {
+        return [{ dataset: { provider: "github.com" }, disabled: false, addEventListener(_e, cb) { unlinkClickHandler = cb; } }];
+      }
+      return [];
+    }
+  };
+
+  let orgCallCount = 0;
+  let confirmOkHandler;
+  const modalBody = {
+    innerHTML: "",
+    querySelector(sel) {
+      if (sel === "#ol-confirm-ok") {
+        return { addEventListener(_e, cb) { confirmOkHandler = cb; } };
+      }
+      return null;
+    }
+  };
+  const modalDialog = { open: false, dataset: {}, classList: { toggle() {} }, showModal() { this.open = true; }, close() { this.open = false; }, addEventListener() {} };
+  const modalTitle = { textContent: "" };
+  global.sessionStorage = storage;
+  global.localStorage = storage;
+  global.document = {
+    documentElement: { dataset: {} },
+    addEventListener(event, cb) { if (event === "DOMContentLoaded") domReadyCb = cb; },
+    getElementById(id) {
+      if (id === "profile-root") return rootEl;
+      if (id === "ol-profile-bootstrap") return { textContent: "{}" };
+      if (id === "ol-modal-dialog") return modalDialog;
+      if (id === "ol-dialog-title") return modalTitle;
+      if (id === "ol-dialog-body") return modalBody;
+      return null;
+    }
+  };
+  global.window = {
+    location: { href: "https://www.openlib.online/profile", pathname: "/profile", origin: "https://www.openlib.online", search: "", hash: "" },
+    history: { replaceState() {} },
+    confirm: () => true,
+    __OPENLIB_PUBLIC_CONFIG__: { supabaseUrl: "https://example.supabase.co", supabaseAnonKey: "test-public", githubOAuthEnabled: true },
+    supabase: { createClient() { return { auth: {
+      async getUser() { return { data: { user: { id: uidA, identities: [{ provider: "google", id: "g-a" }, { provider: "github", id: "gh-a" }] } }, error: null }; },
+      async getSession() { return { data: { session: null }, error: null }; },
+      async unlinkIdentity() { return { error: null }; },
+      onAuthStateChange(cb) { authChangeCb = cb; return { data: { subscription: { unsubscribe() {} } } }; }
+    } }; } }
+  };
+  global.fetch = async (url) => {
+    if (url.startsWith("/api/organizations")) {
+      orgCallCount += 1;
+      if (orgCallCount === 3) {
+        return new Promise((resolve) => { resolveSlowOrgs = () => resolve({ ok: true, status: 200, async json() { return { organizations: [] }; } }); });
+      }
+      return { ok: true, status: 200, async json() { return { organizations: [] }; } };
+    }
+    if (url.startsWith("/api/apps")) return { ok: true, status: 200, async json() { return { apps: [] }; } };
+    if (url.includes("/edit-requests")) return { ok: true, status: 200, async json() { return { editRequests: [] }; } };
+    if (url === "/api/bookmarks") return { ok: true, status: 200, async json() { return { bookmarks: [] }; } };
+    if (url.includes("/submissions")) return { ok: true, status: 200, async json() { return { submissions: [] }; } };
+    if (url === "/api/auth/session") return { ok: true, status: 200, async json() { return { user: { id: uidA }, userRecord: { uid: uidA, role: "user", linkedProviders: ["google.com", "github.com"] } }; } };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const profileUrl = new URL("js/pages/profile-entry.js", publicUrl);
+  profileUrl.searchParams.set("testPage", "legacy-migrate-and-stale-load");
+  await import(profileUrl.href);
+  domReadyCb();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Legacy { uid, provider } migrates to { [uid]: provider } and keeps retry when github.com is absent.
+  await authChangeCb("SIGNED_IN", {
+    access_token: "token-a",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: uidA, identities: [{ provider: "google", id: "g-a" }] }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(JSON.parse(values.get("openlib_pending_unlink_reconciliation")), { [uidA]: "github.com" });
+  assert.equal(identityMsgHidden, false);
+
+  // Now clear pending, sign in with dual providers (load #2 renders unlink button), then start a slow load #3 and click unlink before #3 finishes.
+  values.delete("openlib_pending_unlink_reconciliation");
+  await authChangeCb("SIGNED_OUT", null);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await authChangeCb("SIGNED_IN", {
+    access_token: "token-a2",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: uidA, identities: [{ provider: "google", id: "g-a" }, { provider: "github", id: "gh-a" }] }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(typeof unlinkClickHandler, "function");
+
+  // Start slow profile load #3 (with stale dual-provider snapshot) via refreshAuthSession().
+  const authUrl = new URL("js/core/auth.js", publicUrl);
+  authUrl.searchParams.set("testPage", "legacy-migrate-and-stale-load");
+  const authMod = await import(authUrl.href);
+  await authMod.refreshAuthSession();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  // Click unlink while slow profile load #3 is still awaiting /api/organizations; unlink fails and saves pending.
+  const unlinkPromise = unlinkClickHandler();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof confirmOkHandler, "function");
+  confirmOkHandler();
+  await unlinkPromise;
+  assert.deepEqual(JSON.parse(values.get("openlib_pending_unlink_reconciliation")), { [uidA]: "github.com" });
+
+  // Stale profile load #3 finishes with its old dual-provider snapshot: must NOT clear the fresh pending unlink.
+  resolveSlowOrgs();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(JSON.parse(values.get("openlib_pending_unlink_reconciliation"))[uidA], "github.com");
 });

@@ -47,11 +47,21 @@ let _authReady = false;
 let _authError = null;
 let _authLifetime = 0;
 const _sessionLoads = new Map();
+const _publishedFailureLoads = new WeakSet();
 const _listeners = new Set();
 
 function invalidateAuthLifetime() {
   _authLifetime += 1;
   _sessionLoads.clear();
+}
+
+function providerSignature(user) {
+  if (!user) return "";
+  const providers = (user.providerData || [])
+    .map((p) => `${p?.providerId || ""}:${p?.id || ""}`)
+    .filter(Boolean)
+    .sort();
+  return providers.join("|");
 }
 
 export function getAuthState() {
@@ -92,8 +102,8 @@ export async function getBearerToken() {
   return getAccessToken() || (await refreshAccessToken().catch(() => null));
 }
 
-export async function apiFetch(url, { method = "GET", body, requireAuth = false } = {}) {
-  const token = await getBearerToken();
+export async function apiFetch(url, { method = "GET", body, requireAuth = false, token: explicitToken } = {}) {
+  const token = explicitToken !== undefined ? explicitToken : await getBearerToken();
   if (requireAuth && !token) {
     const err = new Error("Please sign in to continue.");
     err.code = "auth/required";
@@ -234,18 +244,29 @@ export async function handleSignOut() {
   }
 }
 
-async function loadOpenLibSession(user) {
-  if (!user?.id) throw new Error("A Supabase session is required.");
+function loadOpenLibSession(user) {
+  if (!user?.id) return Promise.reject(new Error("A Supabase session is required."));
   const lifetime = _authLifetime;
   const loadKey = `${lifetime}:${user.id}`;
   if (_sessionLoads.has(loadKey)) return _sessionLoads.get(loadKey);
   const pending = (async () => {
+    const attemptToken = await getBearerToken();
+    if (!attemptToken) {
+      const err = new Error("Please sign in to continue.");
+      err.code = "auth/required";
+      throw err;
+    }
     let res;
     try {
-      res = await apiFetch("/api/auth/session", { requireAuth: true });
+      res = await apiFetch("/api/auth/session", { requireAuth: true, token: attemptToken });
     } catch (sessionErr) {
       if (sessionErr?.status === 403 && /not provisioned/i.test(sessionErr.message || "")) {
-        res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true });
+        if (_authLifetime !== lifetime || _currentUser?.id !== user.id) {
+          const staleErr = new Error("The authenticated session changed during account setup.");
+          staleErr.code = "auth/stale-session";
+          throw staleErr;
+        }
+        res = await apiFetch("/api/auth/provision", { method: "POST", requireAuth: true, token: attemptToken });
       } else {
         throw sessionErr;
       }
@@ -261,15 +282,13 @@ async function loadOpenLibSession(user) {
       for (const cb of _listeners) cb(getAuthState());
     }
     return res;
-  })();
-  _sessionLoads.set(loadKey, pending);
-  try {
-    return await pending;
-  } finally {
+  })().finally(() => {
     if (_sessionLoads.get(loadKey) === pending) {
       _sessionLoads.delete(loadKey);
     }
-  }
+  });
+  _sessionLoads.set(loadKey, pending);
+  return pending;
 }
 
 function setActiveSessionUser(user) {
@@ -296,29 +315,42 @@ export async function completeOAuthCallback() {
   return finishOAuthProvisioning(user);
 }
 
-export async function retryOAuthProvisioning() {
+export async function retryOAuthProvisioning({ expectedUid } = {}) {
   let user;
   try {
     const restored = await restoreCurrentSession();
     user = restored?.user;
     if (!user || !getAccessToken()) throw new Error("No active Supabase session");
-  } catch (_) {
+  } catch (err) {
+    if (err?.code === "auth/verification-unavailable") {
+      throw Object.assign(new Error(err.message), { code: "auth/provision-failed", uid: expectedUid || null });
+    }
     throw Object.assign(new Error("Your sign-in session is missing or expired. Start a new sign-in."), { code: "auth/session-missing" });
+  }
+  if (expectedUid && user.id !== expectedUid) {
+    throw Object.assign(
+      new Error("A different account is signed in on this browser. Switch back to the original account to retry setup, or start a new sign-in."),
+      { code: "auth/account-mismatch", expectedUid, actualUid: user.id }
+    );
   }
   setActiveSessionUser(user);
   return finishOAuthProvisioning(user);
 }
 
 async function finishOAuthProvisioning(user) {
+  const lifetime = _authLifetime;
   try {
     await loadOpenLibSession(user);
-    if (_currentUser?.id !== user.id || !_userRecord || !getAccessToken()) {
+    if (_authLifetime !== lifetime || _currentUser?.id !== user.id || !_userRecord || !getAccessToken()) {
       throw new Error("The authenticated session changed during account setup.");
     }
     return consumePostLoginPath();
   } catch (_) {
-    _authError = { kind: "provision", message: "Your identity connected, but OpenLib could not finish account setup. Retry account setup using this session." };
-    throw Object.assign(new Error(_authError.message), { code: "auth/provision-failed" });
+    const message = "Your identity connected, but OpenLib could not finish account setup. Retry account setup using this session.";
+    if (_authLifetime === lifetime && _currentUser?.id === user.id) {
+      _authError = { kind: "provision", message };
+    }
+    throw Object.assign(new Error(message), { code: "auth/provision-failed", uid: user.id });
   }
 }
 
@@ -335,7 +367,8 @@ export async function initAuth({ handleRedirect = true } = {}) {
     const nextUserId = user?.id || null;
     const prevUserId = _currentUser?.id || null;
     const userChanged = prevUserId !== nextUserId;
-    if (userChanged) {
+    const providersChanged = !userChanged && providerSignature(_currentUser) !== providerSignature(user);
+    if (userChanged || providersChanged) {
       invalidateAuthLifetime();
       _userRecord = null;
       _permissions = null;
@@ -347,14 +380,17 @@ export async function initAuth({ handleRedirect = true } = {}) {
     const lifetime = _authLifetime;
     _currentUser = user;
     if (user) {
-      if (!userChanged && _authReady && _userRecord && _authError === null) {
+      if (!userChanged && !providersChanged && _authReady && _userRecord && _authError === null) {
         return;
       }
+      const loadPromise = loadOpenLibSession(user);
       try {
-        await loadOpenLibSession(user);
+        await loadPromise;
         return;
       } catch (err) {
         if (_authLifetime !== lifetime || _currentUser?.id !== user.id) return;
+        if (_publishedFailureLoads.has(loadPromise)) return;
+        _publishedFailureLoads.add(loadPromise);
         _userRecord = null;
         _permissions = null;
         _authFlags = {};
