@@ -1,6 +1,6 @@
 import { initTheme } from "/js/core/theme.js";
 import { initNavigation } from "/js/core/nav.js";
-import { initAuth, completeOAuthCallback, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
+import { initAuth, completeOAuthCallback, retryOAuthProvisioning, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 
 const CALLBACK_FAILURE_KEY = "openlib_callback_failure";
 
@@ -24,7 +24,20 @@ function showFailure(statusBox, kind) {
       <a href="/" class="btn btn-secondary">Return Home</a>
     </div>`;
   if (!canRetry) bindSignInButtons(statusBox);
-  if (canRetry) statusBox.querySelector("#auth-callback-retry")?.addEventListener("click", () => runCallback(statusBox));
+  if (canRetry) statusBox.querySelector("#auth-callback-retry")?.addEventListener("click", () => retryProvisioning(statusBox));
+}
+
+async function retryProvisioning(statusBox) {
+  statusBox.innerHTML = '<h1>Retrying account setup...</h1><p class="muted-note">Please wait.</p>';
+  try {
+    const nextPath = await retryOAuthProvisioning();
+    try { sessionStorage.removeItem(CALLBACK_FAILURE_KEY); } catch (_) {}
+    window.location.replace(nextPath);
+  } catch (err) {
+    const kind = err?.code === "auth/session-missing" ? "exchange" : "provision";
+    try { sessionStorage.setItem(CALLBACK_FAILURE_KEY, kind); } catch (_) {}
+    showFailure(statusBox, kind);
+  }
 }
 
 async function runCallback(statusBox) {
@@ -48,7 +61,8 @@ document.addEventListener("DOMContentLoaded", () => {
   initAuth({ handleRedirect: false });
   const url = new URL(window.location.href);
   if (!url.searchParams.has("code") && !url.searchParams.has("error") && savedFailure()) {
-    showFailure(statusBox, savedFailure());
+    if (savedFailure() === "provision") retryProvisioning(statusBox);
+    else showFailure(statusBox, "exchange");
   } else {
     runCallback(statusBox);
   }

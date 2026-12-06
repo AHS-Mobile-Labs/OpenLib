@@ -244,6 +244,17 @@ export function getAccessToken() {
   return _currentSession.access_token || null;
 }
 
+export async function restoreCurrentSession() {
+  const client = await initSupabaseClient();
+  const { data, error } = await client.auth.getSession();
+  if (error || !data?.session?.access_token || !data.session.user?.id) {
+    setSessionState(null);
+    return null;
+  }
+  const user = setSessionState(data.session);
+  return user ? { user, session: data.session } : null;
+}
+
 export async function refreshAccessToken() {
   const client = await initSupabaseClient();
   const { data, error } = await client.auth.getSession();

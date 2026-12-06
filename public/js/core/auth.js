@@ -5,6 +5,7 @@ import {
   signOutUser,
   onUserAuthStateChanged,
   completeRedirectSignIn,
+  restoreCurrentSession,
   consumePostLoginPath,
   getAccessToken,
   refreshAccessToken
@@ -262,6 +263,23 @@ export async function completeOAuthCallback() {
     throw Object.assign(new Error(_authError.message), { code: "auth/code-exchange" });
   }
   _currentUser = user;
+  return finishOAuthProvisioning(user);
+}
+
+export async function retryOAuthProvisioning() {
+  let user;
+  try {
+    const restored = await restoreCurrentSession();
+    user = restored?.user;
+    if (!user || !getAccessToken()) throw new Error("No active Supabase session");
+  } catch (_) {
+    throw Object.assign(new Error("Your sign-in session is missing or expired. Start a new sign-in."), { code: "auth/session-missing" });
+  }
+  _currentUser = user;
+  return finishOAuthProvisioning(user);
+}
+
+async function finishOAuthProvisioning(user) {
   try {
     await loadOpenLibSession(user);
     if (_currentUser?.id !== user.id || !_userRecord || !getAccessToken()) {

@@ -7,7 +7,12 @@ const { register } = require("node:module");
 const publicUrl = pathToFileURL(path.join(process.cwd(), "public") + path.sep).href;
 register(`data:text/javascript;base64,${Buffer.from(`
   export async function resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith("/")) return nextResolve(new URL(specifier.slice(1), ${JSON.stringify(publicUrl)}).href, context);
+    if (specifier.startsWith("/")) {
+      const target = new URL(specifier.slice(1), ${JSON.stringify(publicUrl)});
+      const page = context.parentURL && new URL(context.parentURL).searchParams.get("testPage");
+      if (page) target.searchParams.set("testPage", page);
+      return nextResolve(target.href, context);
+    }
     return nextResolve(specifier, context);
   }
 `).toString("base64")}`);
@@ -84,7 +89,7 @@ test("OAuth callback requires exchange and provisioning, retains recovery contex
     assert.equal(auth.getAuthState().userRecord, null);
 
     mode = "success";
-    assert.equal(await auth.completeOAuthCallback(), "/profile");
+    assert.equal(await auth.retryOAuthProvisioning(), "/profile");
     assert.equal(values.has("openlib_post_login_path"), false);
     assert.equal(auth.getAuthState().userRecord.role, "user");
 
@@ -106,6 +111,189 @@ test("OAuth callback requires exchange and provisioning, retains recovery contex
     }
   }
 });
+
+function mockCallbackBrowser(t) {
+  const keys = ["window", "document", "fetch", "sessionStorage", "localStorage"];
+  const previous = keys.map((key) => Object.getOwnPropertyDescriptor(global, key));
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i]) Object.defineProperty(global, key, previous[i]);
+    else delete global[key];
+  }));
+
+  const destination = "/profile?tab=connections#providers";
+  const marker = "openlib_callback_failure";
+  const pathKey = "openlib_post_login_path";
+  const values = new Map([[pathKey, destination]]);
+  const origin = "https://www.openlib.online";
+  const session = {
+    access_token: "callback-test-token",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: "11111111-2222-4333-8444-555555555555", identities: [{ provider: "google" }] }
+  };
+  const redirects = [];
+  const exchanges = [];
+  const calls = [];
+  let persistedSession = null;
+  let restoreCalls = 0;
+  let clients = 0;
+  let failure = true;
+  let repeatAuthEvents = false;
+  let authListener;
+  let onLoad;
+  let onRetry;
+  let markup = "";
+  const location = { origin, href: origin + "/auth/callback?code=single-use", pathname: "/auth/callback", replace: (next) => redirects.push(next) };
+  const status = {
+    get innerHTML() { return markup; },
+    set innerHTML(value) { markup = value; onRetry = undefined; },
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      if (selector !== "#auth-callback-retry" || !markup.includes('id="auth-callback-retry"')) return null;
+      return { addEventListener(event, callback) { assert.equal(event, "click"); onRetry = callback; } };
+    }
+  };
+  global.sessionStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key)
+  };
+  global.document = {
+    documentElement: { dataset: {} },
+    getElementById: (id) => id === "auth-callback-status" ? status : null,
+    addEventListener(event, callback) { if (event === "DOMContentLoaded") onLoad = callback; }
+  };
+  global.window = {
+    location,
+    history: { replaceState(_state, _title, next) { location.href = new URL(next, origin).href; } },
+    __OPENLIB_PUBLIC_CONFIG__: { supabaseUrl: "https://example.supabase.co", supabaseAnonKey: "test-public", githubOAuthEnabled: false },
+    supabase: { createClient() {
+      clients++;
+      return { auth: {
+        async exchangeCodeForSession(code) {
+          exchanges.push(code);
+          persistedSession = session;
+          return { data: { session }, error: null };
+        },
+        async getSession() {
+          restoreCalls++;
+          if (repeatAuthEvents) {
+            authListener("SIGNED_IN", persistedSession);
+            authListener("TOKEN_REFRESHED", persistedSession);
+          }
+          return { data: { session: persistedSession }, error: null };
+        },
+        onAuthStateChange(callback) {
+          authListener = callback;
+          return { data: { subscription: { unsubscribe() {} } } };
+        }
+      } };
+    } }
+  };
+  function response(statusCode, body) {
+    return { ok: statusCode < 400, status: statusCode, async json() { return body; } };
+  }
+  global.fetch = async (url, options) => {
+    calls.push([url, options.method, options.headers.Authorization]);
+    if (url === "/api/auth/session") return response(403, { error: "Account is not provisioned for OpenLib access" });
+    assert.equal(url, "/api/auth/provision");
+    if (failure) return response(503, { error: "Provisioning unavailable" });
+    return response(200, { user: { id: session.user.id }, userRecord: { uid: session.user.id, role: "user" } });
+  };
+  const finish = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    values, marker, pathKey, destination, location, status, redirects, exchanges, calls,
+    get restoreCalls() { return restoreCalls; },
+    get clients() { return clients; },
+    set failure(value) { failure = value; },
+    set persistedSession(value) { persistedSession = value === "expired" ? { ...session, expires_at: 1 } : value; },
+    async load(page) {
+      markup = "";
+      onRetry = undefined;
+      const entry = new URL("js/pages/auth-callback-entry.js", publicUrl);
+      entry.searchParams.set("testPage", page);
+      await import(entry.href);
+      onLoad();
+      await finish();
+    },
+    async retry() {
+      assert.equal(typeof onRetry, "function");
+      onRetry();
+      await finish();
+    },
+    repeatAuthEventsOnRestore() { repeatAuthEvents = true; },
+    assertProvisionAttempts(count) {
+      const attempt = [
+        ["/api/auth/session", "GET", "Bearer callback-test-token"],
+        ["/api/auth/provision", "POST", "Bearer callback-test-token"]
+      ];
+      assert.deepEqual(calls, Array.from({ length: count }, () => attempt).flat());
+    }
+  };
+}
+
+test("callback Retry restores the session after code removal and preserves recovery until provisioning succeeds", async (t) => {
+  const browser = mockCallbackBrowser(t);
+  await browser.load("click");
+  assert.equal(new URL(browser.location.href).searchParams.has("code"), false);
+  browser.assertProvisionAttempts(1);
+  assert.deepEqual(browser.exchanges, ["single-use"]);
+  assert.equal(browser.values.get(browser.marker), "provision");
+  assert.deepEqual(browser.redirects, []);
+
+  await browser.retry();
+  assert.equal(browser.restoreCalls, 1);
+  browser.assertProvisionAttempts(2);
+  assert.deepEqual(browser.exchanges, ["single-use"]);
+  assert.equal(browser.values.get(browser.marker), "provision");
+  assert.equal(browser.values.get(browser.pathKey), browser.destination);
+  assert.deepEqual(browser.redirects, []);
+
+  browser.failure = false;
+  await browser.retry();
+  assert.equal(browser.restoreCalls, 2);
+  browser.assertProvisionAttempts(3);
+  assert.deepEqual(browser.exchanges, ["single-use"]);
+  assert.equal(browser.values.has(browser.marker), false);
+  assert.equal(browser.values.has(browser.pathKey), false);
+  assert.deepEqual(browser.redirects, [browser.destination]);
+});
+
+test("callback reload restores the persisted session and provisions despite duplicate auth events", async (t) => {
+  const browser = mockCallbackBrowser(t);
+  await browser.load("reload-initial");
+  assert.equal(browser.values.get(browser.marker), "provision");
+  assert.equal(new URL(browser.location.href).search, "");
+  assert.equal(browser.restoreCalls, 0);
+  browser.assertProvisionAttempts(1);
+
+  browser.failure = false;
+  browser.repeatAuthEventsOnRestore();
+  await browser.load("reload-restored");
+  assert.equal(browser.clients, 2);
+  assert.equal(browser.restoreCalls, 1);
+  browser.assertProvisionAttempts(2);
+  assert.deepEqual(browser.exchanges, ["single-use"]);
+  assert.equal(browser.values.has(browser.marker), false);
+  assert.equal(browser.values.has(browser.pathKey), false);
+  assert.deepEqual(browser.redirects, [browser.destination]);
+});
+
+for (const state of ["missing", "expired"]) {
+  test(`callback reload offers fresh sign-in when the session is ${state}`, async (t) => {
+    const browser = mockCallbackBrowser(t);
+    await browser.load(`${state}-initial`);
+    browser.persistedSession = state === "missing" ? null : "expired";
+    await browser.load(`${state}-reload`);
+    assert.equal(browser.clients, 2);
+    assert.equal(browser.restoreCalls, 1);
+    browser.assertProvisionAttempts(1);
+    assert.deepEqual(browser.exchanges, ["single-use"]);
+    assert.match(browser.status.innerHTML, /Start a new sign-in/);
+    assert.match(browser.status.innerHTML, /Continue with Google/);
+    assert.equal(browser.values.get(browser.pathKey), browser.destination);
+    assert.deepEqual(browser.redirects, []);
+  });
+}
 
 test("callback failure screen survives a reload and does not redirect", async () => {
   const old = { window: global.window, document: global.document, fetch: global.fetch, sessionStorage: global.sessionStorage, localStorage: global.localStorage };
