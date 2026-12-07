@@ -1,37 +1,40 @@
 ---
 name: Feature request
-about: Suggest a new feature, improvement, or enhancement for OpenLib.
-title: "[Feature]:"
+about: Suggest a new feature or improvement for OpenLib
+title: "[Feature]: "
 labels: enhancement
-assignees: ''
 type: Feature
-
 ---
 
-## Summary
+<!--
+  Submitting a new open-source app? You can submit it directly on
+  https://www.openlib.online/ without opening a GitHub issue.
+-->
 
-Provide a clear and concise description of the feature or improvement.
+## Feature Summary
 
-## Problem
+Provide a clear and concise description of the feature or enhancement.
 
-What problem does this solve? Describe the current limitation, pain point, or missing functionality.
+## Problem or Motivation
 
-## Proposed solution
+What problem or limitation does this solve? Describe the current pain point or missing capability.
 
-Describe how you would like the feature to work.
+## Proposed Solution
 
-## Use case
+Describe how you envision this feature working.
 
-Explain how this feature would be used and who would benefit from it.
+## Expected User Benefit
 
-## Alternatives considered
+Who benefits from this change (e.g., visitors, app authors, maintainers) and how does it improve their experience?
 
-Describe any alternative solutions, workarounds, or approaches you have considered.
+## Relevant Use Cases
 
-## Mockups or examples
+Share concrete scenarios or workflows where this feature would be used.
 
-Attach screenshots, diagrams, links, or examples if applicable.
+## Alternative Solutions Considered
 
-## Additional information
+Describe any workarounds or alternative approaches you considered, and why they fall short.
 
-Add any other context that may help us evaluate the request.
+## Additional Context or Mockups
+
+Attach screenshots, wireframes, links, or any additional context that helps evaluate the request.
