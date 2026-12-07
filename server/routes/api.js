@@ -561,12 +561,24 @@ function createApiRouter({
       return true;
     }
 
+    if (pathname === "/api/team/stats" && req.method === "GET") {
+      sendJson(res, 200, await moderationService.getTeamStats(req, config));
+      return true;
+    }
+
+    if (pathname === "/api/team" && req.method === "GET") {
+      sendJson(res, 200, await moderationService.listTeamMembers(req, config));
+      return true;
+    }
+
     if (pathname === "/api/admin/team/stats" && req.method === "GET") {
+      await authService.checkAdminAuthorization(req, config, { requireSiteAdmin: true });
       sendJson(res, 200, await moderationService.getTeamStats(req, config));
       return true;
     }
 
     if (pathname === "/api/admin/team" && req.method === "GET") {
+      await authService.checkAdminAuthorization(req, config, { requireSiteAdmin: true });
       sendJson(res, 200, await moderationService.listTeamMembers(req, config));
       return true;
     }

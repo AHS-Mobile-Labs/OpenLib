@@ -25,8 +25,8 @@ initPageShell(async () => {
   try {
     const [cfgRes, teamRes, statsRes] = await Promise.all([
       apiFetch("/api/openlib-config").catch(() => null),
-      apiFetch("/api/admin/team").catch(() => null),
-      apiFetch("/api/admin/team/stats").catch(() => null)
+      apiFetch("/api/team").catch(() => null),
+      apiFetch("/api/team/stats").catch(() => null)
     ]);
 
     const cfg = cfgRes?.profile || cfgRes?.config || {};
