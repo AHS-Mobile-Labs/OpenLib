@@ -192,7 +192,7 @@ function recommendationForInspection(url, result) {
   if (!issues.length) return null;
   let action = "Inspect content quality, canonical, internal links, and renderability.";
   if (issues.some(issue => /404|not found|fetch/i.test(issue))) action = "Fix HTTP status, missing route, redirect target, or server rendering.";
-  if (issues.some(issue => /robots|indexing/i.test(issue))) action = "Check robots.txt, meta robots, canonical, and Firebase rewrite behavior.";
+  if (issues.some(issue => /robots|indexing/i.test(issue))) action = "Check robots.txt, meta robots, canonical, and SSR route behavior.";
   if (issues.some(issue => /Crawled.*not indexed|Discovered.*not indexed/i.test(issue))) action = "Improve unique page copy, internal links, schema, and app/category context.";
   return { url, issues, action };
 }

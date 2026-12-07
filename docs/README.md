@@ -23,7 +23,7 @@ Use this folder for source edits. Do not manually edit generated files in `publi
 2. Put docs images or attachments in `docs/assets/`.
 3. Run the docs generator.
 4. Generated HTML, manifest, and search data are written to `public/docs/`.
-5. Firebase Hosting serves the generated files under `/docs/`.
+5. The Node.js 22 SSR server (`server/routes/pages.js`) serves the generated files under `/docs/`.
 
 ```bash
 npm run docs:build
@@ -135,18 +135,9 @@ After running `npm run docs:build`, assets are copied into `public/docs/assets/`
 
 ## Adding a Clean URL Route
 
-Firebase Hosting uses explicit rewrites for docs pages. When adding a new docs page, add a matching route in `firebase.json`.
+The Node.js SSR router (`server/routes/pages.js`) automatically serves generated docs pages from `public/docs/` at their clean `/docs/<slug>` URLs.
 
-Example:
-
-```json
-{
-  "source": "/docs/example-feature",
-  "destination": "/docs/example-feature.html"
-}
-```
-
-Then run:
+Run:
 
 ```bash
 npm run docs:build
@@ -226,10 +217,9 @@ The sitemap command updates `public/sitemap.xml` and `public/robots.txt`.
 
 Docs pages load the OpenLib version checker. If users see stale docs after deployment:
 
-1. Confirm `node scripts/bump-version.js` ran during predeploy.
+1. Confirm `npm run docs:build` ran and updated `public/docs/`.
 2. Confirm generated docs pages include `version-check.js`.
-3. Confirm docs HTML and JSON are not cached too aggressively in `firebase.json`.
-4. Rebuild docs:
+3. Rebuild docs:
 
 ```bash
 npm run docs:build
@@ -247,9 +237,8 @@ The update button should refresh the current docs page and load the newest gener
 ## Removing a Docs Page
 
 1. Delete the Markdown file from `docs/content/`.
-2. Remove its Firebase rewrite from `firebase.json`.
-3. Remove links to it from other docs pages.
-4. Run:
+2. Remove links to it from other docs pages.
+3. Run:
 
 ```bash
 npm run docs:build
@@ -297,7 +286,7 @@ Before opening a PR for docs changes:
 
 - Markdown source is updated in `docs/content/`.
 - Images are stored in `docs/assets/`.
-- New docs routes are added to `firebase.json`.
+- New docs routes resolve cleanly in `npm run seo:audit`.
 - `npm run docs:build` passes.
 - `npm run seo:sitemap` passes.
 - `npm run seo:audit` passes.

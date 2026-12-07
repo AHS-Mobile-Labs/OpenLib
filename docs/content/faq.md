@@ -50,7 +50,7 @@ Maintainers edit Markdown files locally under `docs/content/`, then run `npm run
 
 ## Why are docs generated instead of loaded directly from Markdown?
 
-Generated pages are faster, easier to crawl, and easier to deploy on Firebase Hosting. The Markdown source stays simple for maintainers, while users receive static HTML pages with metadata, search data, table of contents, and navigation.
+Generated pages are faster, easier to crawl, and served directly by the Node.js server behind Cloudflare. The Markdown source stays simple for maintainers, while users receive static HTML pages with metadata, search data, table of contents, and navigation.
 
 ## Where do docs screenshots live?
 
@@ -61,8 +61,7 @@ Screenshot source files live in `docs/assets/`. The docs generator copies them t
 Run:
 
 ```bash
-node scripts/bump-version.js
 npm run docs:build
 ```
 
-The version bump updates cache keys so browsers request the latest stylesheet and docs runtime.
+Rebuilding updates the generated static pages, manifest, and search index.
