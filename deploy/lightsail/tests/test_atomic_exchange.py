@@ -50,7 +50,7 @@ class AtomicExchangeTests(unittest.TestCase):
 
     def make_release(self, directory, label, link_env=False):
         directory.mkdir(mode=0o755)
-        subprocess.run(['git', 'init', '-q', '-b', 'main', str(directory)], check=True)
+        subprocess.run(['git', 'init', '-q', '-b', 'release/lightsail-production', str(directory)], check=True)
         git(directory, 'config', 'user.email', 'test@example.invalid')
         git(directory, 'config', 'user.name', 'OpenLib staging test')
         git(directory, 'remote', 'add', 'origin', helper.APPROVED_REPO)

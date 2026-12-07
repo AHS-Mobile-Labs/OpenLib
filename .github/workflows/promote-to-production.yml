@@ -1,0 +1,51 @@
+name: Promote main to release/lightsail-production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: Optional summary of changes being promoted to production
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  open-promotion-pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Open promotion pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          git fetch origin release/lightsail-production
+          ahead=$(git rev-list --count origin/release/lightsail-production..origin/main)
+          if [ "$ahead" -eq 0 ]; then
+            echo "release/lightsail-production is already up to date with main."
+            exit 0
+          fi
+          existing=$(gh pr list --base release/lightsail-production --head main --state open --json url --jq '.[0].url // ""')
+          if [ -n "$existing" ]; then
+            echo "Promotion PR already open: $existing"
+            exit 0
+          fi
+          short_sha=$(git rev-parse --short origin/main)
+          body="Promotes \`main\` (\`$short_sha\`, $ahead commit(s) ahead) to \`release/lightsail-production\` for AWS Lightsail production deployment."
+          if [ -n "$RELEASE_NOTES" ]; then
+            body="$body"$'\n\n'"$RELEASE_NOTES"
+          fi
+          gh pr create \
+            --base release/lightsail-production \
+            --head main \
+            --title "Release: promote main ($short_sha) to release/lightsail-production" \
+            --body "$body"

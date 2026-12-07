@@ -1,6 +1,6 @@
 # Lightsail production deployment
 
-Source branch: `main`. The private server checkout is
+Source branch: `release/lightsail-production` (`main` is the default development/integration branch). The private server checkout is
 `/var/www/openlib-production`. The proposed v2 layout keeps one protected
 `openlibprod:openlibprod` mode-600 environment file at
 `/etc/openlib-production/.env`, with `/etc/openlib-production` root-owned and
@@ -16,7 +16,7 @@ cutover.
 The root-owned `/home/openlibprod/deploy-production.sh` is the forced command
 for the dedicated GitHub Actions SSH key. Version 2 accepts only
 `deploy-production <40-character SHA>` or `rollback-production <40-character SHA>`.
-It fetches only `main` and requires the fetched tip to
+It fetches only `release/lightsail-production` and requires the fetched tip to
 equal the SHA already validated by Actions. A new checkout is built in a separate
 directory under the mode-700, `openlibprod`-owned
 `/var/www/openlib-incoming`. The fetch URL is fixed to the OpenLib GitHub
@@ -31,10 +31,13 @@ by the deployment user between verification and Linux
 health checks fail after the swap, the script exchanges the directories back
 and reloads the previous process. No database migration is part of deployment.
 
-The workflow validates on pushes and pull requests to `main`. Deployment triggers
-only on pushes (or manual `workflow_dispatch`) to `main` and requires
+Pull requests and pushes to `main` run validation CI only (`Validate main`) and never
+deploy. Production deployment triggers only on pushes or manual
+`workflow_dispatch` for `release/lightsail-production`, and requires
 `PRODUCTION_DEPLOY_V2_READY=atomic-v2` **and** either a manual workflow dispatch or
-`PRODUCTION_AUTO_DEPLOY=true`. Pull requests and feature branches never deploy.
+`PRODUCTION_AUTO_DEPLOY=true`. Promote changes from `main` to
+`release/lightsail-production` via a reviewed pull request (or the
+`Promote main to release/lightsail-production` workflow).
 root-owned v2 script and its narrow Nginx test privilege are installed and
 verified. The script also requires a separate root-owned mode-644
 `/etc/openlib-production/deploy-v2-ready` file containing exactly `atomic-v2`.

@@ -113,7 +113,7 @@ npm run seo:gsc          # Read Search Console data when Google credentials are 
 
 ## Deployment
 
-Production deploys automatically from `main` via GitHub Actions (`.github/workflows/deploy-production-lightsail.yml`) using the atomic exchange pipeline in `deploy/lightsail/`. See [deploy/lightsail/README.md](deploy/lightsail/README.md) for server setup and rollback details.
+Development and pull requests target `main` (which runs CI validation only). Production deploys exclusively from `release/lightsail-production` via GitHub Actions (`.github/workflows/deploy-production-lightsail.yml`) using the atomic exchange pipeline in `deploy/lightsail/`. Promote verified `main` commits to `release/lightsail-production` via pull request or the controlled promotion workflow (`.github/workflows/promote-to-production.yml`). See [deploy/lightsail/README.md](deploy/lightsail/README.md) for server setup and rollback details.
 
 ## Contributing
 
