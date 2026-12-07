@@ -1,142 +1,158 @@
 # Contributing to OpenLib
 
-Thanks for helping improve OpenLib. This project is a Node.js 22 + Supabase + Cloudflare R2 web application with framework-free JavaScript on the frontend, so small and well-tested changes are usually easiest to review.
+Thank you for your interest in contributing to **OpenLib**. OpenLib is a Node.js 22, Supabase, and Cloudflare R2 web application with a framework-free HTML/CSS/JavaScript frontend. Focused, well-tested pull requests are the easiest to review and ship safely.
 
-## Ways to Help
+---
 
-- Submit missing open-source apps through the live site.
-- Improve app metadata, descriptions, categories, tags, links, screenshots, and alternatives.
-- Fix bugs in the public app, docs, moderation tools, SEO routes, or server APIs.
-- Improve documentation in `docs/content/`.
-- Review existing entries for accuracy, safety, and source quality.
-- Report vulnerabilities privately through [SECURITY.md](SECURITY.md).
+## Code of Conduct
 
-## Before You Start
+All contributors and maintainers are expected to follow the [OpenLib Code of Conduct](CODE_OF_CONDUCT.md). Please read it before participating in issues, pull requests, or community reviews.
 
-- Check whether a similar issue, pull request, or app submission already exists.
-- Keep each pull request focused on one theme.
-- Preserve public URLs unless the change intentionally migrates them and updates rewrites, sitemap, SEO metadata, and service worker behavior.
-- Read [docs/README.md](docs/README.md) before editing docs pages.
-- Use verifiable upstream sources for app metadata, license changes, platform support, and ownership claims.
+---
 
-## Quick Start
+## Ways to Contribute
 
-1. Fork the repository.
-2. Create a branch: `git checkout -b my-change`.
-3. Install dependencies: `npm ci`.
-4. Copy local config: `cp .env.example .env` and fill in your local Supabase and Cloudflare R2 values.
-5. Make your change.
-6. Test locally with `npm run dev:server`.
-7. Run the checks that match your change (`npm run check:syntax`, `npm run test:phase16`, `npm run seo:audit`).
-8. Open a pull request with a clear summary and test notes.
+- **Submit open-source apps:** Suggest new applications directly through the live site ([https://www.openlib.online/](https://www.openlib.online/)) — no pull request is required.
+- **Report bugs & suggest features:** Use our issue templates after checking existing issues.
+- **Fix bugs or add features:** Improve `server/` APIs, SSR routes, `public/` UI, SEO tooling, or tests.
+- **Improve user documentation:** Edit Markdown guides in `docs/content/` (see [docs/README.md](docs/README.md)).
+- **Security improvements:** Follow [SECURITY.md](SECURITY.md) for any security-sensitive changes or private vulnerability reports.
 
-For local Node.js development:
+---
+
+## Before Opening an Issue
+
+1. Search existing [GitHub Issues](https://github.com/AHS-Mobile-Labs/OpenLib/issues) and pull requests to avoid duplicates.
+2. **Reporting a bug:** Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) and include clear reproduction steps and environment details. Never include passwords, tokens, cookies, or personal data.
+3. **Suggesting a feature:** Use the [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md) to explain the problem, proposed solution, and user benefit.
+4. **Reporting a vulnerability:** Do **not** open a public issue. Follow [SECURITY.md](SECURITY.md).
+
+---
+
+## Two-Branch Release Workflow
+
+OpenLib uses a strict two-branch workflow:
+
+- **`main`** — Integration and development branch. **All contributor pull requests must target `main`.** Every PR targeting `main` runs the automated CI validation suite (`.github/workflows/code-coverage.yml`).
+- **`release/lightsail-production`** — Production release branch. Only validated changes from `main` are promoted to `release/lightsail-production` via pull request or maintainer promotion workflow. Merging into `release/lightsail-production` automatically triggers production deployment to AWS Lightsail.
+
+> **Important:** Contributors must never push directly to `main` or `release/lightsail-production`, and pull requests from contributor forks should always target `main`.
+
+---
+
+## Fork & Branch Workflow
+
+1. Fork `AHS-Mobile-Labs/OpenLib` to your GitHub account.
+2. Clone your fork and add the upstream remote:
+
+   ```bash
+   git clone https://github.com/<your-username>/OpenLib.git
+   cd OpenLib
+   git remote add upstream https://github.com/AHS-Mobile-Labs/OpenLib.git
+   ```
+
+3. Create a descriptive branch from the latest `main`:
+
+   ```bash
+   git fetch upstream main
+   git checkout -b fix/short-description upstream/main
+   ```
+
+---
+
+## Development Environment Setup
+
+### Prerequisites
+
+- **Node.js 22+** and **npm**
+- **Python 3** (for `deploy/lightsail/tests/` unit tests)
+- A local or staging **Supabase** project and **Cloudflare R2** bucket for end-to-end backend testing
+
+### Dependency Installation & Local Server
+
+```bash
+npm ci
+cp .env.example .env
+```
+
+Edit `.env` with your local configuration (never commit `.env`), then start the development server:
 
 ```bash
 npm run dev:server
 ```
 
-## Repository Map
+---
+
+## Repository Map & Conventions
 
 ```text
-server/                    Node.js 22 SSR router, REST APIs, Supabase auth/data services, and R2 media service
-public/js/                 Modular client JavaScript (auth, Supabase facade, page entries)
-public/styles.css          Global styles and responsive layout
-public/service-worker.js   PWA cache and update behavior
-public/assets/             Icons, PWA images, fonts, and other hosted assets
-docs/content/              Markdown source for user documentation
-docs/assets/               Source images and attachments for documentation
-docs/README.md             Docs authoring and maintenance guide
-deploy/lightsail/          AWS Lightsail Nginx, PM2, and atomic deployment/rollback scripts
-supabase/                  SQL migrations and database schema configuration
-scripts/                   Docs, sitemap, SEO audit, syntax check, and Search Console tools
-tests/                     Node.js unit and integration test suites
+server/            Node.js 22 HTTP/SSR server, REST APIs, Supabase services, R2 media pipeline
+public/            Static assets, modular client JS (public/js/), styles, generated docs (public/docs/)
+docs/              Markdown source (docs/content/), screenshots (docs/assets/), docs guide (docs/README.md)
+deploy/lightsail/  Nginx, PM2, and atomic deployment/rollback scripts + Python unit tests
+supabase/          PostgreSQL schema migrations and rollback documentation
+scripts/           Docs build, sitemap, SEO audit, syntax check, and Search Console scripts
+tests/             Node.js unit, integration, and security test suites
 ```
 
-## Development Conventions
+### Code Style & Conventions
 
-- Keep the frontend framework-free. There is no build step for the hosted SPA.
-- Add routes in `handleRoute()` and navigate with `navigateTo(path)`.
-- Keep view rendering consistent with the existing `show*()` functions.
-- Put Supabase/R2 backend operations in `server/*-service.js` and client API helpers in `public/js/core/`.
-- Escape user-controlled content before inserting it into HTML.
-- Check privileged UI actions in the client and enforce them again in `server/` APIs and Supabase RLS.
-- Use existing CSS variables and component patterns before adding new visual primitives.
-- Keep generated files in sync with their source workflow.
-- Keep changes scoped; avoid unrelated formatting or broad rewrites in the same pull request.
+- **Framework-free frontend:** Keep client code in vanilla HTML, CSS, and ES modules without introducing an unnecessary frontend bundler.
+- **Separation of concerns:** Place Supabase/R2 backend operations in `server/*-service.js` and client API helpers in `public/js/core/`.
+- **Security by default:** Escape user-controlled content before rendering HTML, and enforce authorization in both `server/` APIs and Supabase RLS policies.
+- **URL & SEO consistency:** Keep SSR routes (`server/routes/pages.js`), `public/sitemap.xml`, metadata, and `public/service-worker.js` aligned.
+- **Generated documentation:** Edit Markdown in `docs/content/` and regenerate `public/docs/` with `npm run docs:build`. Do not hand-edit generated files in `public/docs/`.
+- **Focused changes:** Keep pull requests scoped to a single concern; avoid unrelated formatting or sweeping refactors.
 
-## Documentation Contributions
+---
 
-User documentation is available at [https://www.openlib.online/docs/](https://www.openlib.online/docs/).
+## Testing Requirements
 
-Docs source lives in `docs/content/`, not `public/docs/`. Before adding, editing, renaming, fixing, or removing documentation pages, read [docs/README.md](docs/README.md).
+Run the checks that correspond to your changes before opening a pull request:
 
-For docs changes:
+```bash
+npm run check:syntax
+npm run test:phase16
+npm run test:migration
+python3 -m unittest discover -s deploy/lightsail/tests -v
+```
 
-1. Edit Markdown in `docs/content/`.
-2. Put screenshots or docs media in `docs/assets/`.
-3. Register clean SSR/docs routes in `server/routes/pages.js` when creating a new page.
-4. Rebuild generated docs:
+If your changes affect documentation, routes, or SEO:
 
 ```bash
 npm run docs:build
-```
-
-5. Refresh sitemap and run the audit:
-
-```bash
 npm run seo:sitemap
 npm run seo:audit
 ```
 
-Do not hand-edit generated files in `public/docs/` unless you are debugging the generator.
+| Change Area | Required Verification |
+| --- | --- |
+| JavaScript / Server / Auth / APIs | `npm run check:syntax`, `npm run test:phase16`, and new/updated tests in `tests/` |
+| Documentation (`docs/content/`) | `npm run docs:build`, `npm run seo:sitemap`, `npm run seo:audit` |
+| SSR routes or SEO metadata | `npm run seo:audit` |
+| Deployment scripts (`deploy/lightsail/`) | `python3 -m unittest discover -s deploy/lightsail/tests -v` |
+| Migration scripts (`migration/`) | `npm run test:migration` |
 
-## App and Content Standards
+---
 
-- Keep descriptions factual, concise, and useful for comparison.
-- Prefer official project sources for source code, license, install instructions, platforms, screenshots, and deprecation status.
-- Avoid unsupported claims about security, privacy, performance, or popularity.
-- Identify conflicts of interest when submitting or reviewing your own project.
-- Do not add spam, affiliate links, misleading names, copied private content, or closed-source projects presented as open source.
-- Use reports instead of public arguments when an entry appears unsafe, malicious, or misleading.
+## Commit Message Recommendations
 
-## Security-Sensitive Changes
+Use clear, concise [Conventional Commits](https://www.conventionalcommits.org/) messages:
 
-Changes that affect auth, roles, user content, uploads, moderation, ownership claims, reports, server APIs, Supabase RLS, R2 storage, or generated docs rendering need extra care.
+- `feat(scope): add new capability`
+- `fix(scope): resolve specific bug`
+- `docs(scope): update documentation`
+- `chore(scope): maintenance or cleanup`
+- `test(scope): add or update tests`
+- `refactor(scope): restructure code without behavior change`
 
-For these changes:
+---
 
-- Explain the permission model in the pull request.
-- Test signed-out, ordinary user, contributor, maintainer, team, and admin paths where relevant.
-- Include allow and deny cases for authorization changes.
-- Make sure client checks are backed by `server/` APIs and Supabase RLS.
-- Do not commit secrets, service account keys, private tokens, production credentials, or `.env` files.
+## Pull Request Guidelines & Review Process
 
-Report vulnerabilities privately according to [SECURITY.md](SECURITY.md).
-
-## Testing Checklist
-
-Before opening a pull request, include the checks that match your change:
-
-- Static UI change: preview `public/` and test desktop/mobile layout.
-- Data or auth change: run `npm run test:phase16` and test signed-out, signed-in, and role-specific flows.
-- Authorization change: test the relevant API/RLS allow and deny cases.
-- Route or SEO change: run `npm run seo:audit`.
-- Documentation change: run `npm run docs:build`, `npm run seo:sitemap`, and `npm run seo:audit`.
-- Server API change: add or update tests in `tests/`.
-- Service worker change: verify reload/update behavior in a clean browser profile.
-- Dependency change: explain why the dependency is needed and confirm the affected workflow still works.
-
-## App Submissions Without Code
-
-You do not need a pull request to suggest a new app. Use the submit app flow on the live site and the OpenLib team will review it.
-
-## Pull Request Guidelines
-
-- Explain what changed and why.
-- Include screenshots or screen recordings for visible UI changes.
-- Mention any Supabase migrations, RLS policies, R2 storage, or deploy behavior touched by the change.
-- Call out migrations, permission changes, or security-sensitive behavior.
-- Keep generated files updated when the source workflow requires it.
-- Keep the pull request focused enough that reviewers can understand the risk.
-- Include test notes, even when the note is "not run" with a reason.
+1. **Target `main`:** Open your pull request against `AHS-Mobile-Labs/OpenLib:main`.
+2. **Describe clearly:** Explain what changed, why it is needed, and list the tests you ran.
+3. **Include visual proof:** Attach screenshots or recordings for visible UI changes.
+4. **Flag high-risk areas:** Explicitly call out changes to auth, roles, Supabase migrations/RLS, R2 uploads, moderation workflows, or deployment scripts.
+5. **Pass CI checks:** Ensure `Application, docs, and SEO validation` and CodeQL checks pass before requesting final review.
+6. **Review & merge:** Maintainers review PRs for correctness, security, and scope, merge approved PRs into `main`, and promote validated releases to `release/lightsail-production`.
