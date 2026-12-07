@@ -167,18 +167,24 @@ function scanBlogPages() {
 }
 
 function scanDocsPages() {
+  if (process.env.EXCLUDE_DOCS_FROM_MAIN_SITEMAP === "1") {
+    return [];
+  }
   const docsManifest = path.join(PUBLIC_DIR, "docs", "manifest.json");
   if (fs.existsSync(docsManifest)) {
     try {
       const pages = JSON.parse(fs.readFileSync(docsManifest, "utf-8"));
       return pages
         .filter(page => page.status !== "Draft")
-        .map(page => ({
-          loc: page.path,
-          lastmod: toW3CDate(page.lastUpdated),
-          changefreq: "weekly",
-          priority: page.path === "/docs/" ? "0.8" : "0.65",
-        }));
+        .map(page => {
+          const normalized = page.path === "/" ? "/docs/" : (page.path.startsWith("/docs") ? page.path : `/docs${page.path}`);
+          return {
+            loc: normalized,
+            lastmod: toW3CDate(page.lastUpdated),
+            changefreq: "weekly",
+            priority: normalized === "/docs/" ? "0.8" : "0.65",
+          };
+        });
     } catch (e) {
       console.warn(`Could not read docs manifest: ${e.message}`);
     }

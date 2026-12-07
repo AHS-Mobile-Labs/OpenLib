@@ -2,7 +2,8 @@
   {
     "title": "Getting Started",
     "description": "Learn what OpenLib is, how to browse the library, and how to start contributing.",
-    "path": "/docs/getting-started",
+    "path": "/getting-started",
+    "url": "https://docs.openlib.online/getting-started",
     "tags": [
       "onboarding",
       "open-source"
@@ -12,7 +13,8 @@
   {
     "title": "Submit an App",
     "description": "Learn how to submit applications to OpenLib.",
-    "path": "/docs/submit-app",
+    "path": "/submit-app",
+    "url": "https://docs.openlib.online/submit-app",
     "tags": [
       "submissions",
       "apps"
@@ -22,7 +24,8 @@
   {
     "title": "App Guidelines",
     "description": "Understand the quality, licensing, safety, and metadata expectations for OpenLib app listings.",
-    "path": "/docs/app-guidelines",
+    "path": "/app-guidelines",
+    "url": "https://docs.openlib.online/app-guidelines",
     "tags": [
       "guidelines",
       "review"
@@ -32,7 +35,8 @@
   {
     "title": "Categories & Tags",
     "description": "Learn how OpenLib categories and tags organize app discovery.",
-    "path": "/docs/categories-and-tags",
+    "path": "/categories-and-tags",
+    "url": "https://docs.openlib.online/categories-and-tags",
     "tags": [
       "taxonomy",
       "categories"
@@ -42,7 +46,8 @@
   {
     "title": "App Pages",
     "description": "Understand how OpenLib app pages are structured, what each section means, and how users should read app metadata.",
-    "path": "/docs/app-pages",
+    "path": "/app-pages",
+    "url": "https://docs.openlib.online/app-pages",
     "tags": [
       "apps",
       "metadata",
@@ -53,7 +58,8 @@
   {
     "title": "Search and Discovery",
     "description": "Learn how users find apps through search, categories, tags, rankings, trending pages, and alternative pages.",
-    "path": "/docs/search-and-discovery",
+    "path": "/search-and-discovery",
+    "url": "https://docs.openlib.online/search-and-discovery",
     "tags": [
       "search",
       "discovery",
@@ -64,7 +70,8 @@
   {
     "title": "Reviews and Ratings",
     "description": "Learn how reviews, star ratings, helpful votes, and moderation work on OpenLib app pages.",
-    "path": "/docs/reviews-and-ratings",
+    "path": "/reviews-and-ratings",
+    "url": "https://docs.openlib.online/reviews-and-ratings",
     "tags": [
       "reviews",
       "ratings",
@@ -75,7 +82,8 @@
   {
     "title": "Edit Requests",
     "description": "Learn how edit requests improve app listings, what evidence to include, and how maintainers review changes.",
-    "path": "/docs/edit-requests",
+    "path": "/edit-requests",
+    "url": "https://docs.openlib.online/edit-requests",
     "tags": [
       "edit-requests",
       "metadata",
@@ -86,7 +94,8 @@
   {
     "title": "Reports and Safety",
     "description": "Learn when to report an app, what report statuses mean, and how maintainers respond to safety issues.",
-    "path": "/docs/reports-and-safety",
+    "path": "/reports-and-safety",
+    "url": "https://docs.openlib.online/reports-and-safety",
     "tags": [
       "reports",
       "safety",
@@ -97,7 +106,8 @@
   {
     "title": "Contributor Guide",
     "description": "Learn how contributors can improve OpenLib content, reviews, docs, and app metadata.",
-    "path": "/docs/contributor-guide",
+    "path": "/contributor-guide",
+    "url": "https://docs.openlib.online/contributor-guide",
     "tags": [
       "contributors",
       "community"
@@ -107,7 +117,8 @@
   {
     "title": "Roles and Permissions",
     "description": "Understand OpenLib roles, what each role can do, and how users progress from community member to maintainer or team member.",
-    "path": "/docs/roles-and-permissions",
+    "path": "/roles-and-permissions",
+    "url": "https://docs.openlib.online/roles-and-permissions",
     "tags": [
       "roles",
       "permissions",
@@ -118,7 +129,8 @@
   {
     "title": "User Accounts and Profiles",
     "description": "Learn what OpenLib accounts unlock, how profiles display contribution history, and how identity affects submissions.",
-    "path": "/docs/user-accounts-and-profiles",
+    "path": "/user-accounts-and-profiles",
+    "url": "https://docs.openlib.online/user-accounts-and-profiles",
     "tags": [
       "accounts",
       "profiles",
@@ -129,7 +141,8 @@
   {
     "title": "Organizations",
     "description": "Learn how organizations work in OpenLib, how teams submit apps together, and how organization roles affect app ownership.",
-    "path": "/docs/organizations",
+    "path": "/organizations",
+    "url": "https://docs.openlib.online/organizations",
     "tags": [
       "organizations",
       "teams",
@@ -140,7 +153,8 @@
   {
     "title": "Maintainer Guide",
     "description": "Operational guidance for OpenLib maintainers reviewing apps, moderating content, and maintaining documentation.",
-    "path": "/docs/maintainer-guide",
+    "path": "/maintainer-guide",
+    "url": "https://docs.openlib.online/maintainer-guide",
     "tags": [
       "maintainers",
       "operations"
@@ -150,7 +164,8 @@
   {
     "title": "Moderation Workflow",
     "description": "Learn how maintainers review submissions, edit requests, reports, reviews, and trust-sensitive changes.",
-    "path": "/docs/moderation-workflow",
+    "path": "/moderation-workflow",
+    "url": "https://docs.openlib.online/moderation-workflow",
     "tags": [
       "moderation",
       "maintainers",
@@ -161,7 +176,8 @@
   {
     "title": "Ownership Claims",
     "description": "Learn how project maintainers can claim app listings and how OpenLib reviews ownership evidence.",
-    "path": "/docs/ownership-claims",
+    "path": "/ownership-claims",
+    "url": "https://docs.openlib.online/ownership-claims",
     "tags": [
       "ownership",
       "verification",
@@ -172,7 +188,8 @@
   {
     "title": "Verification and Trust",
     "description": "Understand OpenLib trust signals, verification badges, official entries, and how users should evaluate listings.",
-    "path": "/docs/verification-and-trust",
+    "path": "/verification-and-trust",
+    "url": "https://docs.openlib.online/verification-and-trust",
     "tags": [
       "trust",
       "verification",
@@ -183,7 +200,8 @@
   {
     "title": "Release and Deployment",
     "description": "Learn the local release workflow for docs changes, generated pages, sitemap updates, and Node.js SSR SEO checks.",
-    "path": "/docs/release-and-deployment",
+    "path": "/release-and-deployment",
+    "url": "https://docs.openlib.online/release-and-deployment",
     "tags": [
       "deployment",
       "docs",
@@ -194,7 +212,8 @@
   {
     "title": "FAQ",
     "description": "Answers to common questions about OpenLib, submissions, reviews, and documentation.",
-    "path": "/docs/faq",
+    "path": "/faq",
+    "url": "https://docs.openlib.online/faq",
     "tags": [
       "faq",
       "help"
@@ -204,7 +223,8 @@
   {
     "title": "Changelog",
     "description": "Track notable documentation and platform changes for OpenLib.",
-    "path": "/docs/changelog",
+    "path": "/changelog",
+    "url": "https://docs.openlib.online/changelog",
     "tags": [
       "changelog",
       "releases"

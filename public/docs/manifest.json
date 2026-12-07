@@ -17,7 +17,7 @@
     "order": 10,
     "file": "getting-started.md",
     "slug": "getting-started",
-    "path": "/docs/getting-started",
+    "path": "/getting-started",
     "toc": [
       {
         "level": 2,
@@ -85,7 +85,7 @@
     "category": "Docs",
     "order": 20,
     "file": "submit-app.md",
-    "path": "/docs/submit-app",
+    "path": "/submit-app",
     "toc": [
       {
         "level": 2,
@@ -148,7 +148,7 @@
     "order": 30,
     "file": "app-guidelines.md",
     "slug": "app-guidelines",
-    "path": "/docs/app-guidelines",
+    "path": "/app-guidelines",
     "toc": [
       {
         "level": 2,
@@ -216,7 +216,7 @@
     "order": 40,
     "file": "categories-and-tags.md",
     "slug": "categories-and-tags",
-    "path": "/docs/categories-and-tags",
+    "path": "/categories-and-tags",
     "toc": [
       {
         "level": 2,
@@ -285,7 +285,7 @@
     "order": 45,
     "file": "app-pages.md",
     "slug": "app-pages",
-    "path": "/docs/app-pages",
+    "path": "/app-pages",
     "toc": [
       {
         "level": 2,
@@ -339,7 +339,7 @@
     "order": 46,
     "file": "search-and-discovery.md",
     "slug": "search-and-discovery",
-    "path": "/docs/search-and-discovery",
+    "path": "/search-and-discovery",
     "toc": [
       {
         "level": 2,
@@ -398,7 +398,7 @@
     "order": 47,
     "file": "reviews-and-ratings.md",
     "slug": "reviews-and-ratings",
-    "path": "/docs/reviews-and-ratings",
+    "path": "/reviews-and-ratings",
     "toc": [
       {
         "level": 2,
@@ -452,7 +452,7 @@
     "order": 48,
     "file": "edit-requests.md",
     "slug": "edit-requests",
-    "path": "/docs/edit-requests",
+    "path": "/edit-requests",
     "toc": [
       {
         "level": 2,
@@ -506,7 +506,7 @@
     "order": 49,
     "file": "reports-and-safety.md",
     "slug": "reports-and-safety",
-    "path": "/docs/reports-and-safety",
+    "path": "/reports-and-safety",
     "toc": [
       {
         "level": 2,
@@ -554,7 +554,7 @@
     "order": 50,
     "file": "contributor-guide.md",
     "slug": "contributor-guide",
-    "path": "/docs/contributor-guide",
+    "path": "/contributor-guide",
     "toc": [
       {
         "level": 2,
@@ -623,7 +623,7 @@
     "order": 55,
     "file": "roles-and-permissions.md",
     "slug": "roles-and-permissions",
-    "path": "/docs/roles-and-permissions",
+    "path": "/roles-and-permissions",
     "toc": [
       {
         "level": 2,
@@ -692,7 +692,7 @@
     "order": 56,
     "file": "user-accounts-and-profiles.md",
     "slug": "user-accounts-and-profiles",
-    "path": "/docs/user-accounts-and-profiles",
+    "path": "/user-accounts-and-profiles",
     "toc": [
       {
         "level": 2,
@@ -746,7 +746,7 @@
     "order": 57,
     "file": "organizations.md",
     "slug": "organizations",
-    "path": "/docs/organizations",
+    "path": "/organizations",
     "toc": [
       {
         "level": 2,
@@ -794,7 +794,7 @@
     "order": 60,
     "file": "maintainer-guide.md",
     "slug": "maintainer-guide",
-    "path": "/docs/maintainer-guide",
+    "path": "/maintainer-guide",
     "toc": [
       {
         "level": 2,
@@ -868,7 +868,7 @@
     "order": 65,
     "file": "moderation-workflow.md",
     "slug": "moderation-workflow",
-    "path": "/docs/moderation-workflow",
+    "path": "/moderation-workflow",
     "toc": [
       {
         "level": 2,
@@ -922,7 +922,7 @@
     "order": 70,
     "file": "ownership-claims.md",
     "slug": "ownership-claims",
-    "path": "/docs/ownership-claims",
+    "path": "/ownership-claims",
     "toc": [
       {
         "level": 2,
@@ -976,7 +976,7 @@
     "order": 75,
     "file": "verification-and-trust.md",
     "slug": "verification-and-trust",
-    "path": "/docs/verification-and-trust",
+    "path": "/verification-and-trust",
     "toc": [
       {
         "level": 2,
@@ -1030,7 +1030,7 @@
     "order": 80,
     "file": "release-and-deployment.md",
     "slug": "release-and-deployment",
-    "path": "/docs/release-and-deployment",
+    "path": "/release-and-deployment",
     "toc": [
       {
         "level": 2,
@@ -1083,7 +1083,7 @@
     "order": 90,
     "file": "faq.md",
     "slug": "faq",
-    "path": "/docs/faq",
+    "path": "/faq",
     "toc": [
       {
         "level": 2,
@@ -1161,7 +1161,7 @@
     "order": 100,
     "file": "changelog.md",
     "slug": "changelog",
-    "path": "/docs/changelog",
+    "path": "/changelog",
     "toc": [
       {
         "level": 2,

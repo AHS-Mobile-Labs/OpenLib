@@ -1,55 +1,56 @@
 ---
 name: Bug report
-about: Report a bug or unexpected behavior in OpenLib.
-title: "[Bug]:"
+about: Report a bug or unexpected behavior in OpenLib
+title: "[Bug]: "
 labels: bug
-assignees: ameerhamzasaifi
 type: Bug
-
 ---
 
-## Describe the bug
+<!--
+  SECURITY NOTICE: Do NOT report security vulnerabilities here.
+  Please report security issues privately via SECURITY.md:
+  https://github.com/AHS-Mobile-Labs/OpenLib/security/advisories/new
 
-Provide a clear and concise description of the issue.
+  PRIVACY NOTICE: Never include passwords, API keys, access tokens,
+  session cookies, or private personal data in this issue.
+-->
 
-## Steps to reproduce
+## Bug Summary
 
-1. Go to ...
-2. Click on ...
-3. Navigate to ...
-4. Observe the issue
+Provide a clear and concise summary of the bug.
 
-## Expected behavior
+## Expected Behavior
 
 Describe what you expected to happen.
 
-## Actual behavior
+## Actual Behavior
 
 Describe what happened instead.
 
-## Affected page or feature
+## Steps to Reproduce
 
-Example: Search, App Submission, User Profile, Reviews, Authentication.
+1. Go to `...`
+2. Click or interact with `...`
+3. Observe the error or unexpected behavior
 
-## Screenshots or recordings
+## Reproducibility
 
-Attach screenshots, screen recordings, or error messages if available.
+- [ ] Always reproducible
+- [ ] Intermittent / sometimes reproducible
+- [ ] Happened once / unable to reproduce reliably
 
-## Environment
+## Browser, Device & Environment
 
-### Desktop
+- **Page / URL / Feature:** (e.g., `/apps/...`, Search, Submit App, Profile, Auth)
+- **Operating System:** (e.g., Ubuntu 24.04, Windows 11, macOS 15, Android 14, iOS 18)
+- **Device Type:** (e.g., Desktop, Mobile, Tablet)
+- **Browser & Version:** (e.g., Firefox 133, Chrome 131, Safari 18)
 
-* OS:
-* Browser:
-* Browser Version:
+## Relevant Logs or Screenshots
 
-### Mobile
+Paste sanitized console/server error messages or attach screenshots/recordings.
+*(Ensure no tokens, cookies, credentials, or personal data are visible.)*
 
-* Device:
-* OS:
-* Browser:
-* Browser Version:
+## Additional Context
 
-## Additional information
-
-Add any additional context that may help us investigate the issue.
+Add any other details that could help maintainers investigate and fix the issue.
