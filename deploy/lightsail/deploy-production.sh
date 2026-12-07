@@ -59,7 +59,7 @@ flock -n 9 || { echo 'A production deployment is already running' >&2; exit 1; }
 test -d "$live/.git"
 test -L "$live/.env"
 test "$(readlink "$live/.env")" = "$stable_env"
-test "$(release_git "$live" branch --show-current)" = main
+test "$(release_git "$live" branch --show-current)" = release/lightsail-production
 test -z "$(release_git "$live" status --porcelain)"
 current=$(release_git "$live" rev-parse HEAD)
 
@@ -116,7 +116,7 @@ if [[ $operation == rollback-production ]]; then
   release_git "$live" merge-base --is-ancestor "$expected" "$current"
 else
   candidate=$(mktemp -d "$incoming_root/.candidate.XXXXXXXX")
-  git clone --quiet --single-branch --branch main \
+  git clone --quiet --single-branch --branch release/lightsail-production \
     "$approved_repo" "$candidate"
   test "$(release_git "$candidate" rev-parse HEAD)" = "$expected"
   release_git "$candidate" merge-base --is-ancestor "$current" "$expected"

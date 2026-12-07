@@ -1,6 +1,6 @@
 # Lightsail production deployment
 
-Source branch: `main`. The private server checkout is
+Source branch: `release/lightsail-production` (`main` is the default development/integration branch). The private server checkout is
 `/var/www/openlib-production`. The proposed v2 layout keeps one protected
 `openlibprod:openlibprod` mode-600 environment file at
 `/etc/openlib-production/.env`, with `/etc/openlib-production` root-owned and
@@ -16,7 +16,7 @@ cutover.
 The root-owned `/home/openlibprod/deploy-production.sh` is the forced command
 for the dedicated GitHub Actions SSH key. Version 2 accepts only
 `deploy-production <40-character SHA>` or `rollback-production <40-character SHA>`.
-It fetches only `main` and requires the fetched tip to
+It fetches only `release/lightsail-production` and requires the fetched tip to
 equal the SHA already validated by Actions. A new checkout is built in a separate
 directory under the mode-700, `openlibprod`-owned
 `/var/www/openlib-incoming`. The fetch URL is fixed to the OpenLib GitHub
@@ -31,10 +31,13 @@ by the deployment user between verification and Linux
 health checks fail after the swap, the script exchanges the directories back
 and reloads the previous process. No database migration is part of deployment.
 
-The workflow validates on pushes and pull requests to `main`. Deployment triggers
-only on pushes (or manual `workflow_dispatch`) to `main` and requires
+Pull requests and pushes to `main` run validation CI only (`Validate main`) and never
+deploy. Production deployment triggers only on pushes or manual
+`workflow_dispatch` for `release/lightsail-production`, and requires
 `PRODUCTION_DEPLOY_V2_READY=atomic-v2` **and** either a manual workflow dispatch or
-`PRODUCTION_AUTO_DEPLOY=true`. Pull requests and feature branches never deploy.
+`PRODUCTION_AUTO_DEPLOY=true`. Promote changes from `main` to
+`release/lightsail-production` via a reviewed pull request (or the
+`Promote main to release/lightsail-production` workflow).
 root-owned v2 script and its narrow Nginx test privilege are installed and
 verified. The script also requires a separate root-owned mode-644
 `/etc/openlib-production/deploy-v2-ready` file containing exactly `atomic-v2`.
@@ -67,6 +70,31 @@ An operator with the restricted deployment key can request
 Rollback requires exactly one retained directory for that SHA, then repeats
 the Nginx, PM2, and HTTPS health checks. Keep retained releases until a separate
 retention policy is approved.
+
+## First-deployment branch migration preflight
+
+`deploy-production.sh` requires `/var/www/openlib-production` to be checked out
+on `release/lightsail-production` with a clean working tree (`branch --show-current`).
+Before activating the new two-branch workflow on an existing server checkout:
+
+1. Inspect the current production checkout at `/var/www/openlib-production`:
+   - `git -C /var/www/openlib-production branch --show-current`
+   - `git -C /var/www/openlib-production rev-parse HEAD`
+   - `git -C /var/www/openlib-production status --porcelain`
+2. Record the deployed Git SHA (`DEPLOYED_SHA`) and verify it matches the
+   currently running `openlib-production` PM2 release.
+3. Confirm the matching commit exists on `origin/release/lightsail-production`:
+   - `git -C /var/www/openlib-production fetch origin release/lightsail-production`
+   - `git -C /var/www/openlib-production branch -r --contains "$DEPLOYED_SHA"`
+4. If the checkout is currently on `main` (at `$DEPLOYED_SHA` with a clean tree),
+   safely move the checkout branch pointer to `release/lightsail-production` at
+   that exact commit without modifying deployed application files or restarting
+   PM2/Nginx:
+   - `git -C /var/www/openlib-production checkout -B release/lightsail-production "$DEPLOYED_SHA"`
+   - `git -C /var/www/openlib-production branch --set-upstream-to=origin/release/lightsail-production release/lightsail-production`
+5. Verify afterward that `branch --show-current` is `release/lightsail-production`,
+   `rev-parse HEAD` still equals `$DEPLOYED_SHA`, and `status --porcelain` is empty.
+6. Only after those checks pass, activate production deployment.
 
 ## Cutover gates
 
