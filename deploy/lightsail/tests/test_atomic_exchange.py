@@ -50,7 +50,7 @@ class AtomicExchangeTests(unittest.TestCase):
 
     def make_release(self, directory, label, link_env=False):
         directory.mkdir(mode=0o755)
-        subprocess.run(['git', 'init', '-q', '-b', 'release/lightsail-production', str(directory)], check=True)
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(directory)], check=True)
         git(directory, 'config', 'user.email', 'test@example.invalid')
         git(directory, 'config', 'user.name', 'OpenLib staging test')
         git(directory, 'remote', 'add', 'origin', helper.APPROVED_REPO)
@@ -218,6 +218,40 @@ class AtomicExchangeTests(unittest.TestCase):
         with patch.object(helper.subprocess, 'run', side_effect=capture):
             self.assertEqual(helper.git_value(self.live, self.uid, self.gid, 'rev-parse', 'HEAD'), 'ok')
         self.assertEqual(operations, [('groups', []), ('gid', self.gid), ('uid', self.uid)])
+
+    def test_seal_refuses_non_regular_file_and_cleanup_removes_displaced_candidate(self):
+        fifo_path = self.candidate / 'pipe'
+        os.mkfifo(fifo_path)
+        with self.assertRaisesRegex(ValueError, 'non-regular'):
+            self.perform()
+        fifo_path.unlink()
+
+        self.perform()
+        displaced = self.releases / '.candidate.ABCD1234'
+        self.assertTrue(displaced.is_dir())
+        self.perform('cleanup', '.candidate.ABCD1234')
+        self.assertFalse(displaced.exists())
+        with self.assertRaisesRegex(ValueError, 'Invalid cleanup'):
+            self.perform('cleanup', self.rollback_name)
+
+    def test_rollback_reverse_exchange_failure_reports_manual_recovery(self):
+        self.perform()
+        next_name = f'rollback-{self.new[:12]}-1234567891'
+        original_exchange = helper.exchange
+        calls = 0
+
+        def fail_reverse(live, candidate):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError('forced reverse failure')
+            return original_exchange(live, candidate)
+
+        with patch.object(helper, 'verify_git', side_effect=[None, None, ValueError('post-rollback check failed')]):
+            with patch.object(helper, 'exchange', side_effect=fail_reverse):
+                with self.assertRaisesRegex(RuntimeError, 'remains applied'):
+                    self.perform('rollback', self.rollback_name, self.new, self.old, next_name)
+        self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), self.old)
 
 
 if __name__ == '__main__':

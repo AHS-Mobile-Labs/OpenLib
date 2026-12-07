@@ -217,6 +217,7 @@ initPageShell(() => {
         record = null;
       }
     }
+    if (loadGen !== _profileLoadGen) return;
 
     if (!record) {
       root.innerHTML = `
@@ -248,6 +249,7 @@ initPageShell(() => {
     let bookmarkedApps = [];
     if (bookmarkIds.size) {
       const allAppsRes = await apiFetch("/api/apps?limit=500&status=active").catch(() => null);
+      if (loadGen !== _profileLoadGen) return;
       bookmarkedApps = (allAppsRes?.apps || []).filter((a) => bookmarkIds.has(a.id));
     }
     const submissions = subsRes?.submissions || [];

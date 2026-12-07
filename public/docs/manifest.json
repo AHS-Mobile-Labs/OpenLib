@@ -1013,7 +1013,7 @@
   },
   {
     "title": "Release and Deployment",
-    "description": "Learn the local release workflow for docs changes, generated pages, sitemap updates, and Firebase deployment checks.",
+    "description": "Learn the local release workflow for docs changes, generated pages, sitemap updates, and Node.js SSR SEO checks.",
     "maintainedBy": "OpenLib Team",
     "contributors": [
       "OpenLib Team"

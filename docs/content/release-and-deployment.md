@@ -1,6 +1,6 @@
 ---
 title: Release and Deployment
-description: Learn the local release workflow for docs changes, generated pages, sitemap updates, and Firebase deployment checks.
+description: Learn the local release workflow for docs changes, generated pages, sitemap updates, and Node.js SSR SEO checks.
 maintainedBy: OpenLib Team
 contributors:
   - OpenLib Team
@@ -33,7 +33,7 @@ The build should produce static pages under `public/docs/`, update the docs mani
 
 ## What gets deployed
 
-Firebase Hosting serves the generated files in `public/`. Markdown files in `docs/content/` are source files for maintainers and contributors.
+The Node.js 22 SSR server serves the generated files in `public/docs/`. Markdown files in `docs/content/` are source files for maintainers and contributors.
 
 | Source | Purpose |
 | --- | --- |
@@ -41,18 +41,18 @@ Firebase Hosting serves the generated files in `public/`. Markdown files in `doc
 | `docs/assets/` | Source docs images and attachments |
 | `public/docs/` | Generated deployable docs |
 | `public/sitemap.xml` | Search engine sitemap |
-| `firebase.json` | Hosting routes, headers, and rewrites |
+| `server/routes/pages.js` | Node.js SSR routes and static doc serving |
 
 ## Clean docs URLs
 
-Each page gets a clean route such as `/docs/roles-and-permissions`. Firebase rewrites should point that route to the generated HTML file.
+Each page gets a clean route such as `/docs/roles-and-permissions`. The Node.js SSR router (`server/routes/pages.js`) serves the generated HTML file directly.
 
 When adding a docs page:
 
 1. Add the Markdown file.
-2. Run the docs build.
-3. Add a Firebase rewrite for the clean docs path.
-4. Run sitemap and audit checks.
+2. Run the docs build (`npm run docs:build`).
+3. Verify the route in `npm run seo:audit`.
+4. Commit both `docs/content/` and generated `public/docs/`.
 
 ## Version and cache behavior
 
@@ -65,7 +65,7 @@ Generated docs should not depend on client-only routing. They should render as s
 Before deployment, confirm:
 
 - Docs build without errors.
-- New routes are in Firebase rewrites.
+- New routes resolve via `server/routes/pages.js` and `public/docs/`.
 - Sitemap includes published docs.
 - SEO audit passes.
 - Internal docs links work.

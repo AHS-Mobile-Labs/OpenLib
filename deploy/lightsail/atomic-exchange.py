@@ -21,6 +21,7 @@ ENV_FILE = Path('/etc/openlib-production/.env')
 READY = Path('/etc/openlib-production/deploy-v2-ready')
 LOCK = Path('/run/openlib-atomic-exchange.lock')
 APPROVED_REPO = 'https://github.com/AHS-Mobile-Labs/OpenLib.git'
+APPROVED_BRANCH = 'main'
 INCOMING_NAME = re.compile(r'\.candidate\.[A-Za-z0-9]{8}\Z')
 ROLLBACK_NAME = re.compile(r'rollback-[0-9a-f]{12}-[0-9]{10}\Z')
 SHA = re.compile(r'[0-9a-f]{40}\Z')
@@ -97,7 +98,7 @@ def check_sealed_tree(directory, env_file, root_uid):
 def verify_git(directory, expected, owner_uid, owner_gid, approved_repo=APPROVED_REPO):
     if git_value(directory, owner_uid, owner_gid, 'rev-parse', '--verify', 'HEAD^{commit}') != expected:
         reject('Release commit differs from the approved request')
-    if git_value(directory, owner_uid, owner_gid, 'symbolic-ref', '--short', 'HEAD') != 'release/lightsail-production':
+    if git_value(directory, owner_uid, owner_gid, 'symbolic-ref', '--short', 'HEAD') != APPROVED_BRANCH:
         reject('Release branch is invalid')
     if git_value(directory, owner_uid, owner_gid, 'remote', 'get-url', 'origin') != approved_repo:
         reject('Release source repository is not approved')
@@ -112,8 +113,26 @@ def seal(incoming, destination, env_file, sealing_root):
     temporary = sealing_root / f'.sealed.{secrets.token_hex(16)}'
 
     def safe_copy(source, target):
-        shutil.copyfile(source, target)
-        os.chmod(target, 0o755 if Path(source).stat().st_mode & 0o111 else 0o644)
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+        src_fd = os.open(source, flags)
+        try:
+            src_info = os.fstat(src_fd)
+            if not stat.S_ISREG(src_info.st_mode):
+                reject('Incoming release contains an unsupported non-regular file')
+            with os.fdopen(src_fd, 'rb') as src_file:
+                src_fd = -1
+                dst_fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+                try:
+                    with os.fdopen(dst_fd, 'wb') as dst_file:
+                        dst_fd = -1
+                        shutil.copyfileobj(src_file, dst_file)
+                finally:
+                    if dst_fd != -1:
+                        os.close(dst_fd)
+            os.chmod(target, 0o755 if src_info.st_mode & 0o111 else 0o644)
+        finally:
+            if src_fd != -1:
+                os.close(src_fd)
 
     try:
         shutil.copytree(incoming, temporary, symlinks=True, copy_function=safe_copy)
@@ -173,6 +192,19 @@ def check_layout(incoming_root, releases, sealing_root, ready, env_file,
 def perform_exchange(operation, source_name, current_sha, target_sha, rollback_name,
                      live, incoming_root, releases, sealing_root, ready, env_file, owner_uid, owner_gid,
                      marker_uid=0, approved_repo=APPROVED_REPO):
+    if operation == 'cleanup':
+        if not INCOMING_NAME.fullmatch(source_name):
+            reject('Invalid cleanup release name')
+        check_layout(incoming_root, releases, sealing_root, ready, env_file,
+                     owner_uid, owner_gid, marker_uid)
+        displaced = releases / source_name
+        if not displaced.exists() and not displaced.is_symlink():
+            return source_name
+        info = displaced.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != marker_uid:
+            reject('Displaced release directory is invalid')
+        shutil.rmtree(displaced)
+        return source_name
     if (operation not in ('stage', 'rollback') or not SHA.fullmatch(current_sha) or
             not SHA.fullmatch(target_sha) or current_sha == target_sha or
             not ROLLBACK_NAME.fullmatch(rollback_name)):

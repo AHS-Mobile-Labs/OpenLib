@@ -57,6 +57,12 @@ printf 'final=%s\\n' "$state"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('state is unknown', result.stderr)
 
+    def test_interrupted_rollback_missing_original_directory_is_reported(self):
+        result = self.run_case('2222222222222222222222222222222222222222',
+                               operation='rollback-production', swap_ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Reverse exchange failed', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
