@@ -71,6 +71,31 @@ Rollback requires exactly one retained directory for that SHA, then repeats
 the Nginx, PM2, and HTTPS health checks. Keep retained releases until a separate
 retention policy is approved.
 
+## First-deployment branch migration preflight
+
+`deploy-production.sh` requires `/var/www/openlib-production` to be checked out
+on `release/lightsail-production` with a clean working tree (`branch --show-current`).
+Before activating the new two-branch workflow on an existing server checkout:
+
+1. Inspect the current production checkout at `/var/www/openlib-production`:
+   - `git -C /var/www/openlib-production branch --show-current`
+   - `git -C /var/www/openlib-production rev-parse HEAD`
+   - `git -C /var/www/openlib-production status --porcelain`
+2. Record the deployed Git SHA (`DEPLOYED_SHA`) and verify it matches the
+   currently running `openlib-production` PM2 release.
+3. Confirm the matching commit exists on `origin/release/lightsail-production`:
+   - `git -C /var/www/openlib-production fetch origin release/lightsail-production`
+   - `git -C /var/www/openlib-production branch -r --contains "$DEPLOYED_SHA"`
+4. If the checkout is currently on `main` (at `$DEPLOYED_SHA` with a clean tree),
+   safely move the checkout branch pointer to `release/lightsail-production` at
+   that exact commit without modifying deployed application files or restarting
+   PM2/Nginx:
+   - `git -C /var/www/openlib-production checkout -B release/lightsail-production "$DEPLOYED_SHA"`
+   - `git -C /var/www/openlib-production branch --set-upstream-to=origin/release/lightsail-production release/lightsail-production`
+5. Verify afterward that `branch --show-current` is `release/lightsail-production`,
+   `rev-parse HEAD` still equals `$DEPLOYED_SHA`, and `status --porcelain` is empty.
+6. Only after those checks pass, activate production deployment.
+
 ## Cutover gates
 
 1. Verify the existing certificate, Nginx virtual host, and HTTPS origin with
