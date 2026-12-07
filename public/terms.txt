@@ -89,7 +89,7 @@ You must not:
 - Submit spam, scams, fraudulent claims, or intentionally false metadata
 - Infringe copyright, trademark, license, privacy, or publicity rights
 - Attempt to bypass authentication, security rules, or rate limits
-- Scrape, overload, attack, or disrupt OpenLib or Firebase resources
+- Scrape, overload, attack, or disrupt OpenLib or its supporting infrastructure
 - Manipulate votes, reviews, rankings, reports, or recommendations
 - Use OpenLib to impersonate a person, organization, maintainer, or project
 

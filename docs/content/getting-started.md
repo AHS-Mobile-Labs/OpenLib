@@ -47,7 +47,7 @@ That command generates:
 - Clean page URLs such as `/docs/submit-app`.
 - Previous and next links based on each page's `order` value.
 
-The source Markdown remains the canonical place to edit docs. The generated `public/docs/` files are what Firebase Hosting serves.
+The source Markdown remains the canonical place to edit docs. The generated `public/docs/` files are served by the OpenLib Node.js SSR server.
 
 ## What you can do
 

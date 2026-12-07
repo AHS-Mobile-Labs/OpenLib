@@ -14,7 +14,7 @@ community activity may be visible to other users.
 2. INFORMATION WE COLLECT
 
 a) Account Information
-When you sign in with Google or GitHub, Firebase Authentication provides
+When you sign in with Google or GitHub, Supabase Auth provides
 your display name, email address, profile photo URL, authentication
 provider, linked providers, and unique user ID. We do not receive or store
 your password.
@@ -71,11 +71,10 @@ want displayed publicly.
 
 5. DATA STORAGE AND SECURITY
 
-OpenLib uses Firebase Authentication, Google Cloud Firestore, Firebase
-Storage, Firebase Hosting, and Firebase/Google Cloud Functions. Data is
-stored on Google Cloud infrastructure and is protected by transport
-encryption, cloud platform security controls, and Firestore/Storage
-security rules.
+OpenLib uses Supabase Auth, Supabase PostgreSQL, Cloudflare R2,
+AWS Lightsail, and Cloudflare. Data is stored on Supabase and Cloudflare
+infrastructure and is protected by transport encryption, cloud platform
+security controls, and Row Level Security (RLS) policies.
 
 No system can be guaranteed completely secure. You are responsible for
 keeping access to your Google or GitHub account secure.
@@ -83,10 +82,10 @@ keeping access to your Google or GitHub account secure.
 6. THIRD-PARTY SERVICES
 
 OpenLib may use or link to:
-- Firebase Authentication for Google and GitHub sign-in
-- Google Cloud Firestore for database storage
-- Firebase Storage for uploaded logos and screenshots
-- Firebase Hosting and Cloud Functions for hosting and prerendering
+- Supabase Auth for Google and GitHub sign-in
+- Supabase PostgreSQL for database storage
+- Cloudflare R2 for uploaded logos and screenshots
+- AWS Lightsail and Cloudflare for hosting, SSR, and CDN delivery
 - Google Analytics 4 for aggregate analytics
 - GitHub for repository links, issue reporting, and source-code references
 - YouTube embeds when an app listing includes a video
@@ -97,7 +96,7 @@ is not responsible for the privacy practices of external sites.
 
 7. COOKIES AND ANALYTICS
 
-Firebase and authentication providers may use cookies or similar
+Supabase Auth and authentication providers may use cookies or similar
 technologies for sign-in and security. Google Analytics may use cookies or
 similar identifiers for aggregate analytics. You can limit cookies through
 your browser settings, and you can use browser tools or extensions to
@@ -139,7 +138,7 @@ where appropriate.
 12. INTERNATIONAL USE
 
 OpenLib may be accessed from different countries, and information may be
-processed in countries where Google, Firebase, GitHub, or other service
+processed in countries where Google, Supabase, Cloudflare, GitHub, or other service
 providers operate. By using OpenLib, you understand that information may be
 processed outside your country of residence.
 

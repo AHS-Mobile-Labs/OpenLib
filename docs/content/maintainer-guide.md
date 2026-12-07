@@ -101,7 +101,7 @@ The sitemap build reads the generated docs manifest and adds published docs URLs
 npm run seo:sitemap
 ```
 
-Only generated docs files under `public/docs/` are deployed to Firebase Hosting. The Markdown source stays in the repository for review and long-term maintenance.
+Only generated docs files under `public/docs/` are served in production. The Markdown source stays in the repository for review and long-term maintenance.
 
 ## Incident response
 
