@@ -83,9 +83,19 @@ Before activating the new two-branch workflow on an existing server checkout:
    - `git -C /var/www/openlib-production status --porcelain`
 2. Record the deployed Git SHA (`DEPLOYED_SHA`) and verify it matches the
    currently running `openlib-production` PM2 release.
-3. Confirm the matching commit exists on `origin/release/lightsail-production`:
-   - `git -C /var/www/openlib-production fetch origin release/lightsail-production`
-   - `git -C /var/www/openlib-production branch -r --contains "$DEPLOYED_SHA"`
+3. Ensure `origin/release/lightsail-production` is configured in the remote fetch
+   refspec (single-branch clones of `main` otherwise update only `FETCH_HEAD`),
+   fetch it, and confirm the tracking reference and commit reachability:
+   - Inspect existing refspecs:
+     `git -C /var/www/openlib-production config --get-all remote.origin.fetch`
+   - If `+refs/heads/release/lightsail-production:refs/remotes/origin/release/lightsail-production`
+     is missing, add it idempotently:
+     `git -C /var/www/openlib-production config --add remote.origin.fetch '+refs/heads/release/lightsail-production:refs/remotes/origin/release/lightsail-production'`
+   - Fetch and verify the tracking reference exists:
+     `git -C /var/www/openlib-production fetch origin release/lightsail-production`
+     `git -C /var/www/openlib-production show-ref --verify refs/remotes/origin/release/lightsail-production`
+   - Confirm `$DEPLOYED_SHA` is reachable from `origin/release/lightsail-production`:
+     `git -C /var/www/openlib-production branch -r --contains "$DEPLOYED_SHA"`
 4. If the checkout is currently on `main` (at `$DEPLOYED_SHA` with a clean tree),
    safely move the checkout branch pointer to `release/lightsail-production` at
    that exact commit without modifying deployed application files or restarting
@@ -94,7 +104,18 @@ Before activating the new two-branch workflow on an existing server checkout:
    - `git -C /var/www/openlib-production branch --set-upstream-to=origin/release/lightsail-production release/lightsail-production`
 5. Verify afterward that `branch --show-current` is `release/lightsail-production`,
    `rev-parse HEAD` still equals `$DEPLOYED_SHA`, and `status --porcelain` is empty.
-6. Only after those checks pass, activate production deployment.
+6. Migrate or verify any retained pre-migration releases under
+   `/var/www/openlib-releases/rollback-*`:
+   - `atomic-exchange.py` permits rolling back to a sealed `rollback-*` directory
+     whose commit is on `main` or `release/lightsail-production`, provided its
+     SHA, origin URL, and clean tracked tree still pass verification.
+   - To align a clean retained `main` release whose commit is reachable from
+     `origin/release/lightsail-production`:
+     `git -C /var/www/openlib-releases/<rollback-dir> checkout -B release/lightsail-production "$RETAINED_SHA"`
+   - If a retained release cannot be migrated cleanly, **preserve it** (do not
+     delete it) and recover either via `rollback-production <SHA>` (if it is an
+     ancestor of `HEAD` with a clean tree) or manual root-assisted inspection.
+7. Only after those checks pass, activate production deployment.
 
 ## Cutover gates
 

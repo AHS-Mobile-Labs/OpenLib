@@ -38,6 +38,32 @@ class TwoBranchPolicyTests(unittest.TestCase):
         self.assertIn('gh pr create', text)
         self.assertIn('--base release/lightsail-production', text)
         self.assertIn('--head main', text)
+        self.assertIn('isCrossRepository', text)
+        self.assertIn('select(.isCrossRepository | not)', text)
+
+    def test_promotion_jq_filter_ignores_fork_prs(self):
+        import json
+        import shutil
+        jq_bin = shutil.which('jq')
+        if not jq_bin:
+            self.skipTest('jq binary not installed')
+        jq_expr = '[.[] | select(.isCrossRepository | not)] | .[0].url // ""'
+        fork_only = json.dumps([{'url': 'https://github.com/fork/OpenLib/pull/1', 'isCrossRepository': True}])
+        res_fork = subprocess.run([jq_bin, '-r', jq_expr], input=fork_only, capture_output=True, text=True, check=True)
+        self.assertEqual(res_fork.stdout.strip(), '')
+
+        with_official = json.dumps([
+            {'url': 'https://github.com/fork/OpenLib/pull/1', 'isCrossRepository': True},
+            {'url': 'https://github.com/AHS-Mobile-Labs/OpenLib/pull/40', 'isCrossRepository': False},
+        ])
+        res_official = subprocess.run([jq_bin, '-r', jq_expr], input=with_official, capture_output=True, text=True, check=True)
+        self.assertEqual(res_official.stdout.strip(), 'https://github.com/AHS-Mobile-Labs/OpenLib/pull/40')
+
+    def test_readme_documents_explicit_fetch_refspec_and_tracking_verification(self):
+        readme = (ROOT / 'deploy' / 'lightsail' / 'README.md').read_text()
+        self.assertIn("config --get-all remote.origin.fetch", readme)
+        self.assertIn("'+refs/heads/release/lightsail-production:refs/remotes/origin/release/lightsail-production'", readme)
+        self.assertIn("show-ref --verify refs/remotes/origin/release/lightsail-production", readme)
 
     def test_deploy_script_and_helper_enforce_release_branch(self):
         script_text = DEPLOY_SCRIPT.read_text()

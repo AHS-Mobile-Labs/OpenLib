@@ -34,7 +34,7 @@ jobs:
             echo "release/lightsail-production is already up to date with main."
             exit 0
           fi
-          existing=$(gh pr list --base release/lightsail-production --head main --state open --json url --jq '.[0].url // ""')
+          existing=$(gh pr list --base release/lightsail-production --head main --state open --json url,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)] | .[0].url // ""')
           if [ -n "$existing" ]; then
             echo "Promotion PR already open: $existing"
             exit 0
