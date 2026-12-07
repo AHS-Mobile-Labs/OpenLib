@@ -1,5 +1,5 @@
 import { initPageShell } from "/js/core/bootstrap.js";
-import { apiFetch, onAuthChange, refreshAuthSession, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
+import { apiFetch, getAuthState, onAuthChange, refreshAuthSession, renderSignInButtonsHtml, bindSignInButtons } from "/js/core/auth.js";
 import { isGitHubAuthEnabled, linkProviderToCurrentUser, unlinkProviderFromCurrentUser } from "/js/core/supabase-facade.js";
 import {
   escHtml,
@@ -19,6 +19,53 @@ const DEFAULT_CATEGORIES = [
   "Productivity", "Security", "System", "Utility", "Web & Internet", "Other"
 ];
 const PLATFORMS = ["Linux", "Windows", "macOS", "Android", "iOS", "Web"];
+const PENDING_UNLINK_KEY = "openlib_pending_unlink_reconciliation";
+const VALID_UNLINK_PROVIDERS = new Set(["google.com", "github.com"]);
+
+function readPendingUnlinkMap() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(PENDING_UNLINK_KEY) || "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    if (typeof raw.uid === "string" && raw.uid && VALID_UNLINK_PROVIDERS.has(raw.provider)) {
+      const migrated = { [raw.uid]: raw.provider };
+      writePendingUnlinkMap(migrated);
+      return migrated;
+    }
+    const clean = {};
+    for (const [uid, provider] of Object.entries(raw)) {
+      if (uid && VALID_UNLINK_PROVIDERS.has(provider)) clean[uid] = provider;
+    }
+    return clean;
+  } catch (_) { return {}; }
+}
+
+function writePendingUnlinkMap(map) {
+  try {
+    if (!Object.keys(map).length) sessionStorage.removeItem(PENDING_UNLINK_KEY);
+    else sessionStorage.setItem(PENDING_UNLINK_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function pendingUnlinkFor(uid) {
+  if (!uid) return null;
+  return readPendingUnlinkMap()[uid] || null;
+}
+
+function savePendingUnlink(uid, provider) {
+  if (!uid || !VALID_UNLINK_PROVIDERS.has(provider)) return;
+  const map = readPendingUnlinkMap();
+  map[uid] = provider;
+  writePendingUnlinkMap(map);
+}
+
+function clearPendingUnlink(uid, provider) {
+  if (!uid) return;
+  const map = readPendingUnlinkMap();
+  if (!(uid in map)) return;
+  if (provider && map[uid] !== provider) return;
+  delete map[uid];
+  writePendingUnlinkMap(map);
+}
 
 function parseBootstrap() {
   const el = document.getElementById("ol-profile-bootstrap");
@@ -138,8 +185,12 @@ initPageShell(() => {
   const root = document.getElementById("profile-root");
   if (!root) return;
   const boot = parseBootstrap();
+  let _profileLoadGen = 0;
+  let _unlinkOpGen = 0;
 
   const load = async (auth) => {
+    const loadGen = ++_profileLoadGen;
+    const unlinkGenAtStart = _unlinkOpGen;
     if (!auth.authReady && !boot.uid) return;
     const requestedUid = boot.uid || auth.user?.uid || "";
     if (!requestedUid) {
@@ -166,6 +217,7 @@ initPageShell(() => {
         record = null;
       }
     }
+    if (loadGen !== _profileLoadGen) return;
 
     if (!record) {
       root.innerHTML = `
@@ -188,6 +240,7 @@ initPageShell(() => {
       isTrulyOwn ? apiFetch(`/api/users/${encodeURIComponent(resolvedUid)}/submissions`, { requireAuth: true }).catch(() => null) : Promise.resolve(null),
       !isTrulyOwn && auth.user ? apiFetch(`/api/users/${encodeURIComponent(resolvedUid)}/follow`, { requireAuth: true }).catch(() => null) : Promise.resolve(null)
     ]);
+    if (loadGen !== _profileLoadGen) return;
 
     const orgs = orgsRes?.organizations || [];
     const userApps = appsRes?.apps || [];
@@ -196,6 +249,7 @@ initPageShell(() => {
     let bookmarkedApps = [];
     if (bookmarkIds.size) {
       const allAppsRes = await apiFetch("/api/apps?limit=500&status=active").catch(() => null);
+      if (loadGen !== _profileLoadGen) return;
       bookmarkedApps = (allAppsRes?.apps || []).filter((a) => bookmarkIds.has(a.id));
     }
     const submissions = subsRes?.submissions || [];
@@ -297,7 +351,7 @@ initPageShell(() => {
           <div class="section-head-row">
             <div>
               <h2 id="profile-identities-heading" class="section-heading">Connected Sign-in Methods</h2>
-              <p class="muted-note">Account linking is explicit and never merges accounts by email. Your OpenLib UUID and roles remain unchanged.</p>
+              <p class="muted-note">OpenLib does not merge profiles by email. Supabase may automatically link identities with the same email; review the account shown by your provider before continuing.</p>
             </div>
           </div>
           <div class="entity-list" id="profile-identities-list">
@@ -498,6 +552,43 @@ initPageShell(() => {
       });
     });
 
+    const identityMsg = root.querySelector("#profile-identities-msg");
+    async function reconcileUnlink(provider) {
+      try {
+        await apiFetch("/api/auth/identities/unlink", {
+          method: "POST", body: { provider, confirmed: true }, requireAuth: true
+        });
+        clearPendingUnlink(auth.user.uid, provider);
+        await refreshAuthSession();
+        if (identityMsg) identityMsg.hidden = true;
+        showToast(`${provider === "github.com" ? "GitHub" : "Google"} unlinked`);
+      } catch (_) {
+        savePendingUnlink(auth.user.uid, provider);
+        showReconciliationRetry(provider);
+      }
+    }
+    function showReconciliationRetry(provider) {
+      if (!identityMsg) return;
+      identityMsg.hidden = false;
+      identityMsg.className = "form-msg error";
+      identityMsg.innerHTML = 'Your sign-in method may have been removed, but OpenLib could not finish account sync. <button type="button" class="btn btn-secondary btn-sm" id="profile-retry-unlink-sync">Retry account sync</button>';
+      identityMsg.querySelector("#profile-retry-unlink-sync")?.addEventListener("click", (event) => {
+        event.currentTarget.disabled = true;
+        reconcileUnlink(provider);
+      });
+    }
+    const liveUser = getAuthState().user || auth.user;
+    const supabaseProviders = new Set((liveUser?.providerData || []).map((p) => p?.providerId).filter(Boolean));
+    const pendingProvider = isTrulyOwn ? pendingUnlinkFor(auth.user?.uid) : null;
+    if (pendingProvider) {
+      const canClearObsolete = loadGen === _profileLoadGen && unlinkGenAtStart === _unlinkOpGen && liveUser?.uid === auth.user?.uid;
+      if (canClearObsolete && supabaseProviders.has(pendingProvider)) {
+        clearPendingUnlink(auth.user.uid, pendingProvider);
+      } else {
+        showReconciliationRetry(pendingProvider);
+      }
+    }
+
     root.querySelectorAll(".profile-unlink-provider-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const provider = btn.dataset.provider || "";
@@ -511,17 +602,22 @@ initPageShell(() => {
         );
         if (!ok) return;
         btn.disabled = true;
+        _unlinkOpGen += 1;
         try {
           await unlinkProviderFromCurrentUser(provider);
-          await apiFetch("/api/auth/identities/unlink", {
-            method: "POST",
-            body: { provider, confirmed: true },
-            requireAuth: true
-          });
-          await refreshAuthSession();
-          showToast(`${label} unlinked`);
+          _unlinkOpGen += 1;
+          savePendingUnlink(auth.user.uid, provider);
+          await reconcileUnlink(provider);
         } catch (err) {
           btn.disabled = false;
+          if (err?.code === "auth/unlink-needs-reconciliation" || err?.code === "auth/session-changed") {
+            _unlinkOpGen += 1;
+            savePendingUnlink(auth.user.uid, provider);
+            if (err?.code === "auth/unlink-needs-reconciliation") {
+              showReconciliationRetry(provider);
+              return;
+            }
+          }
           if (msg) {
             msg.hidden = false;
             msg.className = "form-msg error";

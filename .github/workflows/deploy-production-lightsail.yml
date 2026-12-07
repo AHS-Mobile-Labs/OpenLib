@@ -3,7 +3,10 @@ name: Validate and deploy Lightsail production
 on:
   push:
     branches:
-      - release/lightsail-production
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -15,7 +18,6 @@ concurrency:
 
 jobs:
   validate:
-    if: github.ref == 'refs/heads/release/lightsail-production'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -36,20 +38,15 @@ jobs:
         run: npm run test:migration
       - name: Test atomic deployment and rollback helper
         run: python3 -m unittest discover -s deploy/lightsail/tests -v
-      - name: Install locked Firebase Functions dependencies
-        run: npm ci --prefix functions --no-audit --no-fund
-      - name: Run Firebase Functions tests
-        run: npm test --prefix functions
       - name: Build production assets
         run: npm run build
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
-      - name: Audit Firebase Functions dependencies
-        run: npm audit --prefix functions --omit=dev --audit-level=high
 
   deploy:
     if: >-
-      github.ref == 'refs/heads/release/lightsail-production' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
       vars.PRODUCTION_DEPLOY_V2_READY == 'atomic-v2' &&
       (github.event_name == 'workflow_dispatch' || vars.PRODUCTION_AUTO_DEPLOY == 'true')
     needs: validate

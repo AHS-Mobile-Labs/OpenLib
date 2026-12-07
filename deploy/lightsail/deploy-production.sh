@@ -59,7 +59,7 @@ flock -n 9 || { echo 'A production deployment is already running' >&2; exit 1; }
 test -d "$live/.git"
 test -L "$live/.env"
 test "$(readlink "$live/.env")" = "$stable_env"
-test "$(release_git "$live" branch --show-current)" = release/lightsail-production
+test "$(release_git "$live" branch --show-current)" = main
 test -z "$(release_git "$live" status --porcelain)"
 current=$(release_git "$live" rev-parse HEAD)
 
@@ -116,7 +116,7 @@ if [[ $operation == rollback-production ]]; then
   release_git "$live" merge-base --is-ancestor "$expected" "$current"
 else
   candidate=$(mktemp -d "$incoming_root/.candidate.XXXXXXXX")
-  git clone --quiet --single-branch --branch release/lightsail-production \
+  git clone --quiet --single-branch --branch main \
     "$approved_repo" "$candidate"
   test "$(release_git "$candidate" rev-parse HEAD)" = "$expected"
   release_git "$candidate" merge-base --is-ancestor "$current" "$expected"
@@ -177,4 +177,8 @@ rollback_dir="$release_root/$result_rollback_name"
 test -d "$rollback_dir"
 test "$(release_git "$rollback_dir" rev-parse HEAD)" = "$current"
 trap - EXIT
+if [[ $operation != rollback-production ]]; then
+  rm -rf "$candidate"
+  swap_dirs cleanup "$(basename "$candidate")" "$current" "$expected" "$result_rollback_name"
+fi
 echo "Deployed $expected; previous release retained at $rollback_dir"

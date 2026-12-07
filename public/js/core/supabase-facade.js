@@ -1,6 +1,7 @@
 import { initSupabaseClient } from "/supabase-client.js";
 
 const POST_LOGIN_PATH_KEY = "openlib_post_login_path";
+const CALLBACK_FAILURE_KEY = "openlib_callback_failure";
 const LOGO_TYPES = new Set(["jpg", "jpeg", "png", "webp", "avif", "ico", "svg"]);
 
 let _currentSession = null;
@@ -56,7 +57,21 @@ function notifyAuthListeners(user) {
   }
 }
 
+function isRetryableAuthError(err) {
+  if (!err) return false;
+  const status = Number(err.status);
+  if (status === 429 || status >= 500 || status === 0) return true;
+  if (err.name === "AuthRetryableFetchError") return true;
+  return /network|fetch|timeout|temporar|unavailable|502|503|504/i.test(err.message || "");
+}
+
+function clearAndNotifySignedOut() {
+  setSessionState(null);
+  notifyAuthListeners(null);
+}
+
 function buildRedirectUrl() {
+  try { sessionStorage.removeItem(CALLBACK_FAILURE_KEY); } catch (_) {}
   const currentPath = window.location.pathname + window.location.search + window.location.hash;
   if (!currentPath.startsWith("/auth/callback")) {
     try { sessionStorage.setItem(POST_LOGIN_PATH_KEY, currentPath || "/"); } catch (_) {}
@@ -64,7 +79,7 @@ function buildRedirectUrl() {
   return `${window.location.origin}/auth/callback`;
 }
 
-function consumePostLoginPath() {
+export function consumePostLoginPath() {
   try {
     const next = sessionStorage.getItem(POST_LOGIN_PATH_KEY);
     sessionStorage.removeItem(POST_LOGIN_PATH_KEY);
@@ -84,22 +99,42 @@ export async function completeRedirectSignIn() {
 
   if (errorCode || errorDesc) {
     if (isCallbackPath) {
-      window.history.replaceState(null, "", consumePostLoginPath());
+      window.history.replaceState(null, "", url.pathname);
     } else {
       url.searchParams.delete("error");
       url.searchParams.delete("error_description");
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
-    throw new Error(errorDesc || errorCode || "OAuth sign-in failed");
+    const err = new Error(errorCode === "access_denied" ? "Sign-in was cancelled. You can try again." : "The identity provider could not complete sign-in. Please start again.");
+    err.code = "auth/code-exchange";
+    throw err;
   }
 
-  const client = await initSupabaseClient();
-  const { data, error } = await client.auth.getSession();
-  if (isCallbackPath || hasCode) {
-    window.history.replaceState(null, "", consumePostLoginPath());
+  try {
+    const client = await initSupabaseClient();
+    const { data, error } = hasCode
+      ? await client.auth.exchangeCodeForSession(url.searchParams.get("code"))
+      : await client.auth.getSession();
+    if (!error && !data?.session && !isCallbackPath && !hasCode) return setSessionState(null);
+    if (error || !data?.session || !data.session.access_token || !data.session.user?.id) {
+      throw new Error("No valid Supabase session was returned");
+    }
+    const user = setSessionState(data.session);
+    if (!user) throw new Error("The Supabase session has expired");
+    return user;
+  } catch (_) {
+    const err = new Error("Sign-in could not be completed. Please start a new sign-in.");
+    err.code = "auth/code-exchange";
+    throw err;
+  } finally {
+    // An OAuth code is single-use. Remove it without consuming the intended destination.
+    if (isCallbackPath || hasCode) {
+      url.searchParams.delete("code");
+      url.searchParams.delete("error");
+      url.searchParams.delete("error_description");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
   }
-  if (error) throw new Error(error.message || "Failed to restore OAuth session");
-  return setSessionState(data?.session || null);
 }
 
 export async function signInWithGoogle() {
@@ -164,20 +199,69 @@ export async function linkProviderToCurrentUser(providerId) {
 
 export async function unlinkProviderFromCurrentUser(providerId) {
   const client = await initSupabaseClient();
-  const { data } = await client.auth.getSession();
-  const identities = data?.session?.user?.identities || [];
+  const { data, error: userError } = await client.auth.getUser();
+  if (userError || !data?.user?.id || !Array.isArray(data.user.identities)) {
+    throw new Error("Could not verify current sign-in methods. Please try again.");
+  }
+  const originalUid = data.user.id;
+  const identities = data.user.identities;
   if (identities.length <= 1) {
     throw new Error("Cannot unlink your only remaining sign-in method.");
   }
+  if (providerId !== "google.com" && providerId !== "github.com") throw new Error("Unsupported identity provider.");
   const targetName = providerId === "google.com" ? "google" : "github";
   const match = identities.find((i) => i.provider === targetName);
   if (!match) {
     throw new Error("That provider is not linked on the active Supabase session.");
   }
+  const remaining = identities.filter((i) => i !== match);
+  if (!isGitHubAuthEnabled() && remaining.every((i) => i.provider === "github")) {
+    throw new Error("Keep Google connected while GitHub sign-in is disabled.");
+  }
   const { error } = await client.auth.unlinkIdentity(match);
   if (error) throw new Error(error.message || "Could not unlink provider");
-  const { data: refreshed } = await client.auth.getSession();
-  return setSessionState(refreshed?.session || null);
+  try {
+    const { data: verified, error: verifyError } = await client.auth.getUser();
+    if (!verifyError && verified?.user?.id && verified.user.id !== originalUid) {
+      clearAndNotifySignedOut();
+      const mismatchErr = new Error("Your active session changed in another tab. Sign back into that account and retry account sync.");
+      mismatchErr.code = "auth/session-changed";
+      throw mismatchErr;
+    }
+    if (verifyError || verified?.user?.id !== originalUid || !Array.isArray(verified.user.identities)) {
+      throw new Error("Could not verify remaining sign-in methods");
+    }
+    if (verified.user.identities.some((i) => i.provider === targetName) || verified.user.identities.length < 1) {
+      throw new Error("The provider change could not be verified");
+    }
+    const { data: refreshed, error: sessionError } = await client.auth.getSession();
+    if (!sessionError && refreshed?.session?.user?.id && refreshed.session.user.id !== originalUid) {
+      clearAndNotifySignedOut();
+      const mismatchErr = new Error("Your active session changed in another tab. Sign back into that account and retry account sync.");
+      mismatchErr.code = "auth/session-changed";
+      throw mismatchErr;
+    }
+    if (
+      sessionError ||
+      !refreshed?.session?.access_token ||
+      !refreshed.session.user?.id ||
+      (refreshed.session.expires_at && refreshed.session.expires_at * 1000 <= Date.now())
+    ) {
+      clearAndNotifySignedOut();
+      throw new Error("The provider was removed, but your session expired or could not be refreshed.");
+    }
+    const updatedUser = setSessionState({ ...refreshed.session, user: verified.user });
+    if (!updatedUser) {
+      notifyAuthListeners(null);
+      throw new Error("Could not refresh the session");
+    }
+    return updatedUser;
+  } catch (innerErr) {
+    if (innerErr?.code === "auth/session-changed") throw innerErr;
+    const err = new Error("The provider may have been removed, but account verification did not finish. Retry account sync without unlinking again.");
+    err.code = "auth/unlink-needs-reconciliation";
+    throw err;
+  }
 }
 
 export async function signOutUser() {
@@ -194,20 +278,66 @@ export async function signOutUser() {
 export function getAccessToken() {
   if (!_currentSession) return null;
   if (_currentSession.expires_at && _currentSession.expires_at * 1000 <= Date.now()) {
-    setSessionState(null);
+    clearAndNotifySignedOut();
     return null;
   }
   return _currentSession.access_token || null;
+}
+
+export async function restoreCurrentSession() {
+  const client = await initSupabaseClient();
+  let userRes;
+  let sessionRes;
+  try {
+    [userRes, sessionRes] = await Promise.all([
+      client.auth.getUser(),
+      client.auth.getSession()
+    ]);
+  } catch (err) {
+    if (isRetryableAuthError(err)) {
+      const tempErr = new Error("Could not verify your session right now. Please retry.");
+      tempErr.code = "auth/verification-unavailable";
+      throw tempErr;
+    }
+    clearAndNotifySignedOut();
+    return null;
+  }
+  const { data: userData, error: userError } = userRes || {};
+  const { data, error } = sessionRes || {};
+  if (userError && isRetryableAuthError(userError)) {
+    const tempErr = new Error("Could not verify your session right now. Please retry.");
+    tempErr.code = "auth/verification-unavailable";
+    throw tempErr;
+  }
+  if (userError || !userData?.user?.id || error || !data?.session?.access_token || !data.session.user?.id) {
+    clearAndNotifySignedOut();
+    return null;
+  }
+  if (data.session.user.id !== userData.user.id) {
+    clearAndNotifySignedOut();
+    return null;
+  }
+  const session = { ...data.session, user: userData.user };
+  const user = setSessionState(session);
+  if (!user) {
+    notifyAuthListeners(null);
+    return null;
+  }
+  return { user, session };
 }
 
 export async function refreshAccessToken() {
   const client = await initSupabaseClient();
   const { data, error } = await client.auth.getSession();
   if (error || !data?.session) {
-    setSessionState(null);
+    clearAndNotifySignedOut();
     return null;
   }
-  setSessionState(data.session);
+  const user = setSessionState(data.session);
+  if (!user) {
+    notifyAuthListeners(null);
+    return null;
+  }
   return data.session.access_token || null;
 }
 

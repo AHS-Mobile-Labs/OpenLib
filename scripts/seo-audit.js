@@ -74,26 +74,20 @@ function pathnameFromUrl(url) {
   return new URL(url).pathname || "/";
 }
 
-function isRouteSupported(pathname, firebaseConfig) {
+function isRouteSupported(pathname) {
   if (fileExistsForPath(pathname)) return true;
   if (REQUIRED_PATHS.includes(pathname)) return true;
   if (/^\/app\/[^/]+$/.test(pathname)) return true;
   if (/^\/category\/[^/]+$/.test(pathname)) return true;
   if (/^\/tag\/[^/]+$/.test(pathname)) return true;
   if (/^\/alternatives\/[^/]+$/.test(pathname)) return true;
+  if (/^\/compare\/[^/]+$/.test(pathname)) return true;
   if (/^\/blog(\/.*)?$/.test(pathname)) return true;
   if (/^\/profile(\/.*)?$/.test(pathname)) return true;
   if (/^\/org\/[^/]+$/.test(pathname)) return true;
-  if (["/admin", "/verify", "/team/manage"].includes(pathname)) return true;
+  if (["/admin", "/verify", "/team/manage", "/auth/callback"].includes(pathname)) return true;
   if (["/privacy.txt", "/terms.txt", "/sitemap.xml", "/robots.txt", "/favicon.ico", "/favicon.svg", "/favicon.png", "/og-image.png"].includes(pathname)) return true;
-
-  const rewrites = firebaseConfig.hosting?.rewrites || [];
-  return rewrites.some(rewrite => {
-    if (rewrite.destination === "/index.html" && rewrite.source === "**") return false;
-    if (!rewrite.function) return false;
-    const source = rewrite.source.replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*");
-    return new RegExp(`^${source}$`).test(pathname);
-  });
+  return false;
 }
 
 function parseDisallows(robots) {
@@ -156,9 +150,6 @@ function checkStaticFiles() {
   for (const file of ["index.html", "robots.txt", "sitemap.xml", "favicon.ico"]) {
     if (!fs.existsSync(path.join(PUBLIC_DIR, file))) fail(`Missing required public file: ${file}`);
   }
-  for (const file of ["firebase.json", "functions/index.js"]) {
-    if (!fs.existsSync(path.join(ROOT, file))) fail(`Missing required file: ${file}`);
-  }
 }
 
 function checkMetadata(indexHtml) {
@@ -205,32 +196,20 @@ function checkRobots(robots) {
   }
 }
 
-function checkLinks(indexHtml, firebaseConfig) {
+function checkLinks(indexHtml) {
   const links = [...new Set(extractInternalLinks(indexHtml))];
   for (const link of links) {
     if (fileExistsForPath(link)) continue;
-    if (isRouteSupported(link, firebaseConfig)) continue;
+    if (isRouteSupported(link)) continue;
     fail(`Broken or unsupported internal link in index.html: ${link}`);
   }
   pass(`Checked ${links.length} static internal links`);
 }
 
-function checkRewrites(firebaseConfig, sitemapUrls) {
+function checkRewrites(sitemapUrls) {
   for (const url of sitemapUrls) {
     const pathname = pathnameFromUrl(url);
-    if (!isRouteSupported(pathname, firebaseConfig)) fail(`Sitemap path has no supported local route/rewrite: ${pathname}`);
-  }
-
-  const rewrites = firebaseConfig.hosting?.rewrites || [];
-  for (const route of ["/app/**", "/category/**", "/tag/**", "/alternatives/**"]) {
-    if (!rewrites.some(rewrite => rewrite.source === route && rewrite.function === "prerender")) {
-      fail(`firebase.json missing prerender rewrite for ${route}`);
-    }
-  }
-  for (const route of REQUIRED_PATHS.filter(pathname => pathname !== "/")) {
-    if (!rewrites.some(rewrite => rewrite.source === route && rewrite.function === "prerender")) {
-      fail(`firebase.json missing prerender rewrite for sitemap route ${route}`);
-    }
+    if (!isRouteSupported(pathname)) fail(`Sitemap path has no supported local SSR/static route: ${pathname}`);
   }
 }
 
@@ -346,27 +325,19 @@ async function checkLive(urls) {
 async function main() {
   checkStaticFiles();
   const indexHtml = readPublic("index.html");
-  const spaHtml = fs.existsSync(path.join(ROOT, "functions/spa.html")) ? readRoot("functions/spa.html") : null;
   const appJs = readPublic("script.js");
-  const prerenderJs = readRoot("functions/index.js");
   const robots = readPublic("robots.txt");
   const sitemapUrls = parseSitemap(readPublic("sitemap.xml"));
-  const firebaseConfig = JSON.parse(readRoot("firebase.json"));
 
   checkMetadata(indexHtml);
   checkCanonicalMetadata("index.html", indexHtml);
   checkProductionUrls("index.html", indexHtml);
-  if (spaHtml) {
-    checkCanonicalMetadata("functions/spa.html", spaHtml);
-    checkProductionUrls("functions/spa.html", spaHtml);
-  }
   checkProductionUrls("script.js", appJs);
-  checkProductionUrls("functions/index.js", prerenderJs);
   checkStaticAssets();
   checkRobots(robots);
   checkSitemap(sitemapUrls, robots);
-  checkLinks(indexHtml, firebaseConfig);
-  checkRewrites(firebaseConfig, sitemapUrls);
+  checkLinks(indexHtml);
+  checkRewrites(sitemapUrls);
 
   if (live) await checkLive(sitemapUrls);
 

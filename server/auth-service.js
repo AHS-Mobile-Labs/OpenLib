@@ -253,10 +253,14 @@ function createAuthService(deps = {}) {
       }
     }
 
-    await serviceClient
+    const { data: updatedRows, error: updateError } = await serviceClient
       .from("user_records")
       .update(updateFields)
-      .eq("profile_id", authUser.id);
+      .eq("profile_id", authUser.id)
+      .select("profile_id");
+    if (updateError || !updatedRows?.length) {
+      throw new HttpError(503, "OpenLib session metadata could not be saved. Please retry.");
+    }
 
     bundle.userRecord.last_login_at = nowIso;
     bundle.userRecord.updated_at = nowIso;
@@ -596,28 +600,42 @@ function createAuthService(deps = {}) {
       ...(Array.isArray(bundle.userRecord.linked_providers) ? bundle.userRecord.linked_providers : []),
       bundle.userRecord.primary_provider
     ].filter((p) => p === "google.com" || p === "github.com"))];
-
-    if (current.length <= 1) {
+    if (!Array.isArray(authUser.identities)) {
+      throw new HttpError(503, "Supabase identities could not be verified. Please retry.");
+    }
+    const actual = [...new Set(authUser.identities
+      .map((i) => i.provider === "google" ? "google.com" : i.provider === "github" ? "github.com" : null)
+      .filter(Boolean))];
+    if (actual.length < 1) {
+      throw new HttpError(409, "No supported sign-in method remains. Account sync was not changed.");
+    }
+    if (!config?.githubOAuthEnabled && actual.length === 1 && actual[0] === "github.com") {
+      throw new HttpError(409, "GitHub is disabled and no enabled sign-in method remains. Account sync was not changed.");
+    }
+    if (actual.includes(provider) && actual.length <= 1) {
       throw new HttpError(400, "Cannot unlink your only remaining sign-in method");
     }
-    if (!current.includes(provider)) {
-      throw new HttpError(404, "Provider is not linked to this account");
+    if (actual.includes(provider)) {
+      throw new HttpError(409, "The provider is still linked in Supabase. Account sync was not changed.");
     }
 
-    const remaining = current.filter((p) => p !== provider);
-    const nextPrimary = bundle.userRecord.primary_provider === provider
-      ? remaining[0]
-      : bundle.userRecord.primary_provider;
+    const remaining = actual;
+    const nextPrimary = actual.includes(bundle.userRecord.primary_provider)
+      ? bundle.userRecord.primary_provider : actual[0];
+    if (JSON.stringify(current) === JSON.stringify(remaining) && bundle.userRecord.primary_provider === nextPrimary) {
+      return { ok: true, linkedProviders: remaining, primaryProvider: nextPrimary };
+    }
 
-    const { error } = await serviceClient
+    const { data: updatedRows, error } = await serviceClient
       .from("user_records")
       .update({
         linked_providers: remaining,
         primary_provider: nextPrimary,
         updated_at: new Date().toISOString()
       })
-      .eq("profile_id", authUser.id);
-    if (error) throw new HttpError(500, `Failed to update linked providers: ${error.message}`);
+      .eq("profile_id", authUser.id)
+      .select("profile_id");
+    if (error || !updatedRows?.length) throw new HttpError(503, "Linked providers could not be saved. Retry account sync.");
 
     return { ok: true, linkedProviders: remaining, primaryProvider: nextPrimary };
   }

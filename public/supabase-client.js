@@ -77,7 +77,9 @@ export async function initSupabaseClient(options = {}) {
         flowType: "pkce",
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true
+        // The callback exchanges its single-use PKCE code explicitly so an old
+        // cached session cannot be mistaken for a successful new sign-in.
+        detectSessionInUrl: false
       }
     });
   })().catch((err) => {
