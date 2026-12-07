@@ -1246,7 +1246,7 @@ const ADMIN_PERMISSIONS = {
  */
 export async function getTeamMembers() {
   try {
-    const data = await authApiFetch("/api/admin/team", { requireAuth: false });
+    const data = await authApiFetch("/api/team", { requireAuth: false });
     return data.members || [];
   } catch (e) {
     console.error("Error getting team members:", e);
@@ -1334,7 +1334,7 @@ export async function removeTeamMember(targetUid, _adminUid) {
  */
 export async function getTeamStats() {
   try {
-    return await authApiFetch("/api/admin/team/stats", { requireAuth: false });
+    return await authApiFetch("/api/team/stats", { requireAuth: false });
   } catch (e) {
     console.error("Error getting team stats:", e);
     return { memberCount: 0, adminCount: 0, teamCount: 0, appsCurated: 0, totalApps: 0 };

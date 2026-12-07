@@ -218,10 +218,11 @@ test("ETL handles polymorphic ownership, anonymous opens, review_comments, and d
 test("SQL migrations follow strict sequential order and enable RLS on every table", () => {
   const migDir = path.resolve(__dirname, "../../supabase/migrations");
   const files = fs.readdirSync(migDir).filter((f) => f.endsWith(".sql")).sort();
-  assert.equal(files.length, 14);
+  assert.equal(files.length, 15);
   assert.equal(files[0], "0001_extensions.sql");
   assert.equal(files[12], "0013_table_grants.sql");
   assert.equal(files[13], "0014_grant_private_helpers_service_role.sql");
+  assert.equal(files[14], "0015_user_records_access_hardening.sql");
   files.forEach((f, idx) => {
     const prefix = String(idx + 1).padStart(4, "0") + "_";
     assert.ok(f.startsWith(prefix), `Migration ${f} breaks sequential order at ${prefix}`);

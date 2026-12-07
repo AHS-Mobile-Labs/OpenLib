@@ -191,7 +191,10 @@ test("Stage C auth endpoints enforce server-side roles, alias resolution, profil
     const anonAlias = await anonAliasRes.json();
     assert.equal(anonAlias.resolvedUuid, NORMAL_UUID);
     assert.equal(anonAlias.resolvedViaAlias, true);
-    assert.equal(anonAlias.userRecord.email, "");
+    assert.equal(anonAlias.userRecord.email, undefined);
+    assert.equal(anonAlias.userRecord.legacyFirebaseUid, undefined);
+    assert.equal(anonAlias.userRecord.linkedProviders, undefined);
+    assert.equal(anonAlias.userRecord.aliases, undefined);
     assert.equal(anonAlias.userRecord.role, "user");
 
     // 8. Owner resolves own merged UID and receives own private email + both aliases

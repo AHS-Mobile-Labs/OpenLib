@@ -6,6 +6,7 @@ const {
   DEFAULT_TEAM_PERMISSIONS,
   mapTeamPermissions,
   formatUserRecord,
+  formatPublicUserRecord,
   extractBearerToken
 } = require("./auth-service");
 const {
@@ -1489,14 +1490,14 @@ function createModerationService(deps = {}) {
   }
 
   async function listTeamMembers(_req, config) {
-    const anonClient = makeAnonClient(config);
-    const { data, error } = await anonClient
+    const serviceClient = makeServiceClient(config);
+    const { data, error } = await serviceClient
       .from("user_records")
-      .select("*")
+      .select("profile_id, display_name, photo_url, bio, website, role, verified, team_account, reputation_score, approved_app_submissions, created_at")
       .in("role", ["admin", "openlib-team"]);
     if (error) throw new HttpError(500, error.message);
     return {
-      members: (data || []).map((rec) => formatUserRecord({ profile: null, userRecord: rec, aliases: [] }))
+      members: (data || []).map((rec) => formatPublicUserRecord({ profile: null, userRecord: rec }))
     };
   }
 
@@ -1576,11 +1577,13 @@ function createModerationService(deps = {}) {
 
   async function getTeamStats(_req, config) {
     const anonClient = makeAnonClient(config);
-    const [{ data: members }, { count: totalApps }, { count: officialApps }] = await Promise.all([
-      anonClient.from("user_records").select("role").in("role", ["admin", "openlib-team"]),
+    const serviceClient = makeServiceClient(config);
+    const [{ data: members, error: mErr }, { count: totalApps }, { count: officialApps }] = await Promise.all([
+      serviceClient.from("user_records").select("role").in("role", ["admin", "openlib-team"]),
       anonClient.from("apps").select("id", { count: "exact", head: true }),
       anonClient.from("apps").select("id", { count: "exact", head: true }).eq("owner_type", "openlib-team")
     ]);
+    if (mErr) throw new HttpError(500, mErr.message);
     const list = members || [];
     return {
       memberCount: list.length,
