@@ -100,7 +100,33 @@ function formatNormalizedAuthUser(authUser, profile, userRecord) {
   };
 }
 
-function formatUserRecord({
+function formatPublicUserRecord({
+  profile,
+  userRecord,
+  followersCount = 0,
+  followingCount = 0
+}) {
+  return {
+    id: userRecord.profile_id,
+    uid: userRecord.profile_id,
+    displayName: profile?.display_name || userRecord.display_name || "Anonymous",
+    photoURL: profile?.photo_url || userRecord.photo_url || "",
+    bio: profile?.bio ?? userRecord.bio ?? "",
+    website: profile?.website ?? userRecord.website ?? "",
+    role: userRecord?.role || "user",
+    verified: Boolean(userRecord.verified),
+    teamAccount: Boolean(userRecord.team_account),
+    reputation: {
+      score: Number(userRecord?.reputation_score || 0)
+    },
+    approvedAppSubmissions: Number(userRecord.approved_app_submissions || 0),
+    createdAt: userRecord.created_at || profile?.created_at || null,
+    followersCount: Number(followersCount || 0),
+    followingCount: Number(followingCount || 0)
+  };
+}
+
+function formatPrivateUserRecord({
   profile,
   userRecord,
   aliases = [],
@@ -154,6 +180,8 @@ function formatUserRecord({
     }))
   };
 }
+
+const formatUserRecord = formatPrivateUserRecord;
 
 function createAuthService(deps = {}) {
   const makeUserClient = deps.createUserClient || createUserClient;
@@ -364,14 +392,21 @@ function createAuthService(deps = {}) {
       resolvedUuid,
       requestedUid: targetUid,
       resolvedViaAlias: Boolean(matchedAlias),
-      userRecord: formatUserRecord({
-        profile,
-        userRecord: targetUserRecord,
-        aliases,
-        includePrivateEmail: canViewPrivate,
-        followersCount: followCounts.followersCount,
-        followingCount: followCounts.followingCount
-      })
+      userRecord: canViewPrivate
+        ? formatPrivateUserRecord({
+            profile,
+            userRecord: targetUserRecord,
+            aliases,
+            includePrivateEmail: true,
+            followersCount: followCounts.followersCount,
+            followingCount: followCounts.followingCount
+          })
+        : formatPublicUserRecord({
+            profile,
+            userRecord: targetUserRecord,
+            followersCount: followCounts.followersCount,
+            followingCount: followCounts.followingCount
+          })
     };
   }
 
@@ -659,6 +694,8 @@ module.exports = {
   DEFAULT_TEAM_PERMISSIONS,
   mapTeamPermissions,
   formatUserRecord,
+  formatPublicUserRecord,
+  formatPrivateUserRecord,
   extractBearerToken,
   createAuthService
 };
