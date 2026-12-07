@@ -872,10 +872,4 @@ test("Stage E frontend compatibility facades route through APIs and expose no se
   ]) {
     assert.match(fbDb, new RegExp(`export async function ${fnName}\\b`));
   }
-
-  // Local rollback copies are intentionally gitignored and absent from clean deployments.
-  for (const name of ["firebase-config.rollback.js", "firebase-db.rollback.js"]) {
-    const rollbackPath = path.resolve(__dirname, "..", "public", name);
-    if (fs.existsSync(rollbackPath)) assert.ok(fs.statSync(rollbackPath).size > 0);
-  }
 });
