@@ -50,7 +50,7 @@ class AtomicExchangeTests(unittest.TestCase):
 
     def make_release(self, directory, label, link_env=False):
         directory.mkdir(mode=0o755)
-        subprocess.run(['git', 'init', '-q', '-b', 'main', str(directory)], check=True)
+        subprocess.run(['git', 'init', '-q', '-b', 'release/lightsail-production', str(directory)], check=True)
         git(directory, 'config', 'user.email', 'test@example.invalid')
         git(directory, 'config', 'user.name', 'OpenLib staging test')
         git(directory, 'remote', 'add', 'origin', helper.APPROVED_REPO)
@@ -251,6 +251,42 @@ class AtomicExchangeTests(unittest.TestCase):
             with patch.object(helper, 'exchange', side_effect=fail_reverse):
                 with self.assertRaisesRegex(RuntimeError, 'remains applied'):
                     self.perform('rollback', self.rollback_name, self.new, self.old, next_name)
+        self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), self.old)
+
+    def test_rollback_allows_legacy_main_branch_and_rejects_untrusted_branch_or_repo(self):
+        # Stage rejects a candidate on main
+        subprocess.run(['git', '-C', str(self.candidate), 'checkout', '-q', '-B', 'main'], check=True)
+        with self.assertRaisesRegex(ValueError, 'branch is invalid'):
+            self.perform('stage')
+        subprocess.run(['git', '-C', str(self.candidate), 'checkout', '-q', '-B', 'release/lightsail-production'], check=True)
+
+        # Stage a valid release, then simulate a pre-migration retained rollback on main
+        self.perform('stage')
+        retained = self.releases / self.rollback_name
+
+        def switch_sealed_branch(branch_name):
+            subprocess.run(['git', '-C', str(retained), 'checkout', '-q', '-B', branch_name], check=True)
+            for base, dirs, files in os.walk(retained, followlinks=False):
+                os.chmod(base, 0o755)
+                for name in files:
+                    item = Path(base) / name
+                    if not item.is_symlink():
+                        os.chmod(item, 0o755 if item.lstat().st_mode & 0o111 else 0o644)
+
+        # Untrusted branch is rejected on rollback
+        switch_sealed_branch('feature/untrusted')
+        next_name = f'rollback-{self.new[:12]}-1234567891'
+        with self.assertRaisesRegex(ValueError, 'branch is invalid'):
+            self.perform('rollback', self.rollback_name, self.new, self.old, next_name)
+
+        # Invalid repository is rejected on rollback even on main
+        switch_sealed_branch('main')
+        with self.assertRaisesRegex(ValueError, 'not approved'):
+            self.perform('rollback', self.rollback_name, self.new, self.old, next_name,
+                         approved_repo='https://example.invalid/evil.git')
+
+        # Valid legacy main retained release rolls back cleanly
+        self.perform('rollback', self.rollback_name, self.new, self.old, next_name)
         self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), self.old)
 
 

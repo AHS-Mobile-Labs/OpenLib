@@ -21,7 +21,8 @@ ENV_FILE = Path('/etc/openlib-production/.env')
 READY = Path('/etc/openlib-production/deploy-v2-ready')
 LOCK = Path('/run/openlib-atomic-exchange.lock')
 APPROVED_REPO = 'https://github.com/AHS-Mobile-Labs/OpenLib.git'
-APPROVED_BRANCH = 'main'
+APPROVED_BRANCH = 'release/lightsail-production'
+LEGACY_ROLLBACK_BRANCH = 'main'
 INCOMING_NAME = re.compile(r'\.candidate\.[A-Za-z0-9]{8}\Z')
 ROLLBACK_NAME = re.compile(r'rollback-[0-9a-f]{12}-[0-9]{10}\Z')
 SHA = re.compile(r'[0-9a-f]{40}\Z')
@@ -95,10 +96,11 @@ def check_sealed_tree(directory, env_file, root_uid):
                 reject('Sealed release contains a writable or non-root entry')
 
 
-def verify_git(directory, expected, owner_uid, owner_gid, approved_repo=APPROVED_REPO):
+def verify_git(directory, expected, owner_uid, owner_gid, approved_repo=APPROVED_REPO,
+               allowed_branches=(APPROVED_BRANCH,)):
     if git_value(directory, owner_uid, owner_gid, 'rev-parse', '--verify', 'HEAD^{commit}') != expected:
         reject('Release commit differs from the approved request')
-    if git_value(directory, owner_uid, owner_gid, 'symbolic-ref', '--short', 'HEAD') != APPROVED_BRANCH:
+    if git_value(directory, owner_uid, owner_gid, 'symbolic-ref', '--short', 'HEAD') not in allowed_branches:
         reject('Release branch is invalid')
     if git_value(directory, owner_uid, owner_gid, 'remote', 'get-url', 'origin') != approved_repo:
         reject('Release source repository is not approved')
@@ -216,7 +218,8 @@ def perform_exchange(operation, source_name, current_sha, target_sha, rollback_n
     check_layout(incoming_root, releases, sealing_root, ready, env_file,
                  owner_uid, owner_gid, marker_uid)
     live_info = check_release(live, env_file, (owner_uid, marker_uid))
-    verify_git(live, current_sha, owner_uid, owner_gid, approved_repo)
+    allowed = (APPROVED_BRANCH, LEGACY_ROLLBACK_BRANCH) if operation == 'rollback' else (APPROVED_BRANCH,)
+    verify_git(live, current_sha, owner_uid, owner_gid, approved_repo, allowed_branches=allowed)
     if operation == 'stage':
         incoming = incoming_root / source_name
         incoming_info = incoming.lstat()
@@ -240,7 +243,7 @@ def perform_exchange(operation, source_name, current_sha, target_sha, rollback_n
         check_sealed_tree(candidate, env_file, marker_uid)
         if live_info.st_dev != candidate_info.st_dev:
             reject('Release directories are on different filesystems')
-        verify_git(candidate, target_sha, owner_uid, owner_gid, approved_repo)
+        verify_git(candidate, target_sha, owner_uid, owner_gid, approved_repo, allowed_branches=allowed)
         # This parent and the copied tree are root owned; the deployment user
         # cannot replace or modify the validated candidate before exchange.
         if candidate.lstat().st_ino != candidate_info.st_ino:
@@ -250,7 +253,7 @@ def perform_exchange(operation, source_name, current_sha, target_sha, rollback_n
         if (live.lstat().st_ino != candidate_info.st_ino or
                 candidate.lstat().st_ino != live_info.st_ino):
             reject('Post-exchange directory identity differs')
-        verify_git(live, target_sha, owner_uid, owner_gid, approved_repo)
+        verify_git(live, target_sha, owner_uid, owner_gid, approved_repo, allowed_branches=allowed)
         if operation == 'rollback':
             candidate.rename(releases / rollback_name)
         return rollback_name
