@@ -57,7 +57,15 @@ function makeFakeClients(store) {
       if (table === "profiles") rows = [...store.profiles.values()];
       else if (table === "user_records") rows = [...store.userRecords.values()];
       else if (table === "firebase_uid_aliases") rows = [...store.aliases];
-      else if (table === "apps") rows = [{ id: "app-1", owner_type: "openlib-team" }, { id: "app-2", owner_type: "community" }];
+      else if (table === "apps") {
+        rows = [
+          { id: "app-1", owner_type: "openlib-team", status: "active" },
+          { id: "app-2", owner_type: "community", status: "active" },
+          { id: "app-3", owner_type: "openlib-team", status: "suspended" },
+          { id: "app-4", owner_type: "community", status: "hidden" }
+        ];
+        if (isAnon) rows = rows.filter((r) => r.status === "active");
+      }
       return rows.filter((r) => filters.every((fn) => fn(r)));
     }
 

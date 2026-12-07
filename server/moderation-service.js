@@ -1576,11 +1576,12 @@ function createModerationService(deps = {}) {
   }
 
   async function getTeamStats(_req, config) {
+    const anonClient = makeAnonClient(config);
     const serviceClient = makeServiceClient(config);
     const [{ data: members, error: mErr }, { count: totalApps }, { count: officialApps }] = await Promise.all([
       serviceClient.from("user_records").select("role").in("role", ["admin", "openlib-team"]),
-      serviceClient.from("apps").select("id", { count: "exact", head: true }),
-      serviceClient.from("apps").select("id", { count: "exact", head: true }).eq("owner_type", "openlib-team")
+      anonClient.from("apps").select("id", { count: "exact", head: true }),
+      anonClient.from("apps").select("id", { count: "exact", head: true }).eq("owner_type", "openlib-team")
     ]);
     if (mErr) throw new HttpError(500, mErr.message);
     const list = members || [];
