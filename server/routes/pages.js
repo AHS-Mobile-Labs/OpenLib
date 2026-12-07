@@ -42,6 +42,45 @@ const { renderSsrPage } = require("../views/layout");
 
 function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) {
   const siteUrl = config?.siteUrl || BASE_URL;
+  const docsUrl = config?.docsUrl || "https://docs.openlib.online";
+  const docsHost = (config?.docsHost || "docs.openlib.online").toLowerCase();
+  const docsDir = path.join(publicDir, "docs");
+
+  function isDocsSubdomain(req) {
+    const rawHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+    const hostname = rawHost.split(":")[0];
+    return Boolean(hostname && (hostname === docsHost || hostname.startsWith("docs.")));
+  }
+
+  function handleDocsSubdomainRequest(req, res, reqUrl, pathname) {
+    const qs = reqUrl.search || "";
+    if (pathname === "/docs" || pathname === "/docs/") {
+      return sendRedirect(res, 301, `/${qs}`, { "X-Rendered-By": "openlib-docs-subdomain" });
+    }
+    if (pathname.startsWith("/docs/")) {
+      const stripped = pathname.slice("/docs".length) || "/";
+      return sendRedirect(res, 301, `${stripped}${qs}`, { "X-Rendered-By": "openlib-docs-subdomain" });
+    }
+
+    // Check docs-specific files first (/, /<slug>, /assets/*, /docs.css, /docs-runtime.js, /search-index.json, /sitemap.xml, /robots.txt)
+    const docsPath = pathname === "/" ? "/index.html" : pathname;
+    const resolvedDocs = resolvePublicFile(docsDir, docsPath, { spaFallback: false });
+    if (resolvedDocs.status === 200) {
+      const ext = path.extname(resolvedDocs.filePath).toLowerCase();
+      return serveFile(req, res, resolvedDocs.filePath, resolveStaticCacheControl(pathname, reqUrl.searchParams, ext));
+    }
+
+    // Shared static design system assets (/css/*, /assets/*, /favicon.*, /og-image.png, /version-check.js, /version.json)
+    if (/^\/(css|assets)\//.test(pathname) || ["/favicon.ico", "/favicon.svg", "/favicon.png", "/og-image.png", "/version-check.js", "/version.json"].includes(pathname)) {
+      const resolvedShared = resolvePublicFile(publicDir, pathname, { spaFallback: false });
+      if (resolvedShared.status === 200) {
+        const ext = path.extname(resolvedShared.filePath).toLowerCase();
+        return serveFile(req, res, resolvedShared.filePath, resolveStaticCacheControl(pathname, reqUrl.searchParams, ext));
+      }
+    }
+
+    return sendJson(res, 404, { error: "Not Found" });
+  }
 
   function sendPageModel(res, model) {
     const html = renderSsrPage(publicDir, model, config);
@@ -55,6 +94,18 @@ function createPagesRouter({ config, publicDir, vendorBundlePath, seoService }) 
   return async function handlePageOrAsset(req, res, reqUrl, pathname) {
     if (req.method !== "GET" && req.method !== "HEAD") {
       return sendJson(res, 405, { error: "Method Not Allowed" });
+    }
+
+    if (isDocsSubdomain(req)) {
+      return handleDocsSubdomainRequest(req, res, reqUrl, pathname);
+    }
+
+    if (config?.docsRedirectEnabled && (pathname === "/docs" || pathname.startsWith("/docs/"))) {
+      const qs = reqUrl.search || "";
+      const targetPath = pathname === "/docs" || pathname === "/docs/"
+        ? "/"
+        : pathname.slice("/docs".length);
+      return sendRedirect(res, 301, `${docsUrl}${targetPath}${qs}`, { "X-Rendered-By": "openlib-docs-redirect" });
     }
 
     if (pathname === "/vendor/supabase.js") {

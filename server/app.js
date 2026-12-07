@@ -51,6 +51,14 @@ function createApp({
     seoService: resolvedSeoService
   });
 
+  const docsHost = (config?.docsHost || "docs.openlib.online").toLowerCase();
+
+  function isDocsSubdomain(req) {
+    const rawHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+    const hostname = rawHost.split(":")[0];
+    return Boolean(hostname && (hostname === docsHost || hostname.startsWith("docs.")));
+  }
+
   return http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || "/", "http://localhost");
     const pathname = reqUrl.pathname;
@@ -58,8 +66,10 @@ function createApp({
     res._reqMethod = req.method;
 
     try {
-      const handledApi = await handleApiRoute(req, res, reqUrl, pathname);
-      if (handledApi) return;
+      if (!isDocsSubdomain(req) || pathname === "/health") {
+        const handledApi = await handleApiRoute(req, res, reqUrl, pathname);
+        if (handledApi) return;
+      }
 
       return await handlePageOrAsset(req, res, reqUrl, pathname);
     } catch (err) {

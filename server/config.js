@@ -79,10 +79,17 @@ function loadConfig(env = process.env, options = {}) {
     throw new Error(`Unsupported OPENLIB_AUTH_BACKEND: ${authBackend}`);
   }
 
+  const docsUrl = String(env.OPENLIB_DOCS_URL || "https://docs.openlib.online").trim().replace(/\/+$/, "");
+  const docsHost = String(env.OPENLIB_DOCS_HOST || new URL(docsUrl).hostname).trim().toLowerCase();
+  const docsRedirectEnabled = String(env.OPENLIB_DOCS_REDIRECT_ENABLED || "").trim().toLowerCase() === "true";
+
   return {
     port: parsePort(env.OPENLIB_BACKEND_PORT, 3000),
     authBackend,
     siteUrl: String(env.OPENLIB_SITE_URL || "https://www.openlib.online").trim().replace(/\/+$/, ""),
+    docsUrl,
+    docsHost,
+    docsRedirectEnabled,
     allowedOrigins: parseOrigins(env.OPENLIB_ALLOWED_ORIGINS),
     adsEnabled: String(env.OPENLIB_ADS_ENABLED || "").trim().toLowerCase() === "true",
     githubOAuthEnabled: String(env.OPENLIB_GITHUB_OAUTH_ENABLED || "").trim().toLowerCase() === "true",
