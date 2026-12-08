@@ -133,4 +133,4 @@ When maintaining tags:
 
 ## Internal links
 
-Documentation should link to collection pages when helpful, such as [Linux software](/linux-software) or [privacy-focused software](/privacy-focused-software).
+Documentation should link to collection pages when helpful, such as [Linux software](https://www.openlib.online/linux-software) or [privacy-focused software](https://www.openlib.online/privacy-focused-software).
