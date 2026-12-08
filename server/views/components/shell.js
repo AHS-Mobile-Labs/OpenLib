@@ -30,7 +30,7 @@ function renderSiteHeader({ activeNav = "explore", totalApps = null, config = {}
     { id: "rankings", href: "/rankings", label: "Rankings", icon: tablerIconImg("trophy"), domId: "ranking-nav-link" },
     { id: "trending", href: "/trending", label: "Trending", icon: tablerIconImg("clock"), domId: "trending-nav-link" },
     { id: "roles", href: "/roles", label: "Roles", icon: tablerIconImg("shield-check"), domId: "roles-nav-link" },
-    { id: "docs", href: "/docs/", label: "Docs", icon: INLINE_ICONS.book }
+    { id: "docs", href: "https://docs.openlib.online/", label: "Docs", icon: INLINE_ICONS.book }
   ];
 
   const desktopLinks = navItems.map((item) => {
@@ -139,7 +139,7 @@ function renderSiteFooter() {
         <a href="/trending">Trending</a>
         <a href="/roles">Roles</a>
         <a href="/team">Team</a>
-        <a href="/docs/">Documentation</a>
+        <a href="https://docs.openlib.online/">Documentation</a>
         <a href="/open-source-alternatives">Open Source Alternatives</a>
         <a href="/privacy-focused-software">Privacy Software</a>
         <a href="/linux-software">Linux Software</a>
