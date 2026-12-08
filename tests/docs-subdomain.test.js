@@ -115,18 +115,49 @@ test("docs.openlib.online serves all docs pages, SEO feeds, and isolates app/API
 
 test("www.openlib.online serves /docs/ before cutover and 301-redirects after cutover", async () => {
   await withServer({ docsRedirectEnabled: false }, async ({ baseUrl }) => {
-    const res = await httpGet(baseUrl, "/docs/getting-started", { Host: "www.openlib.online" });
-    assert.equal(res.status, 200);
+    for (const p of ["/docs/", "/docs/getting-started"]) {
+      const res = await httpGet(baseUrl, p, { Host: "www.openlib.online" });
+      assert.equal(res.status, 200, `Expected 200 when docsRedirectEnabled is false for ${p}`);
+    }
+    const bareDocs = await httpGet(baseUrl, "/docs", { Host: "www.openlib.online" });
+    assert.notEqual(bareDocs.status, 301);
   });
 
   await withServer({ docsRedirectEnabled: true }, async ({ baseUrl }) => {
-    const rootRedirect = await httpGet(baseUrl, "/docs/", { Host: "www.openlib.online" });
-    assert.equal(rootRedirect.status, 301);
-    assert.equal(rootRedirect.headers.location, "https://docs.openlib.online/");
+    const redirectCases = [
+      ["/docs", "https://docs.openlib.online/"],
+      ["/docs/", "https://docs.openlib.online/"],
+      ["/docs/getting-started", "https://docs.openlib.online/getting-started"],
+      ["/docs/guides/nested/path", "https://docs.openlib.online/guides/nested/path"],
+      ["/docs/getting-started?utm_source=test&tab=setup", "https://docs.openlib.online/getting-started?utm_source=test&tab=setup"],
+      ["/docs/non-existent-page?ref=legacy", "https://docs.openlib.online/non-existent-page?ref=legacy"]
+    ];
 
-    const pageRedirect = await httpGet(baseUrl, "/docs/getting-started?from=main", { Host: "www.openlib.online" });
-    assert.equal(pageRedirect.status, 301);
-    assert.equal(pageRedirect.headers.location, "https://docs.openlib.online/getting-started?from=main");
+    for (const [oldPath, expectedLocation] of redirectCases) {
+      const res = await httpGet(baseUrl, oldPath, { Host: "www.openlib.online" });
+      assert.equal(res.status, 301, `Expected 301 for ${oldPath}`);
+      assert.equal(res.headers.location, expectedLocation);
+    }
+
+    // Loop prevention: following Location on docs.openlib.online resolves in 1 hop with HTTP 200
+    const hop1 = await httpGet(baseUrl, "/docs/getting-started?ref=loopcheck", { Host: "www.openlib.online" });
+    assert.equal(hop1.status, 301);
+    const targetUrl = new URL(hop1.headers.location);
+    const hop2 = await httpGet(baseUrl, `${targetUrl.pathname}${targetUrl.search}`, { Host: targetUrl.hostname });
+    assert.equal(hop2.status, 200);
+
+    // No redirect on docs.openlib.online itself
+    for (const docsPath of ["/", "/getting-started"]) {
+      const res = await httpGet(baseUrl, docsPath, { Host: "docs.openlib.online" });
+      assert.equal(res.status, 200);
+    }
+
+    // No redirect for unrelated main-site routes
+    for (const mainPath of ["/", "/rankings", "/privacy", "/health"]) {
+      const res = await httpGet(baseUrl, mainPath, { Host: "www.openlib.online" });
+      assert.notEqual(res.status, 301);
+      assert.equal(res.headers.location, undefined);
+    }
   });
 });
 

@@ -130,3 +130,35 @@ Before activating the new two-branch workflow on an existing server checkout:
 
 Do not copy the temporary local environment file, private SSH keys, or
 Cloudflare API token into Git. Do not run database migrations during cutover.
+
+## Legacy `/docs/` Redirect Cutover & Rollback
+
+Legacy `/docs/*` -> `https://docs.openlib.online/*` HTTP `301` redirects are gated by `OPENLIB_DOCS_REDIRECT_ENABLED` in `/etc/openlib-production/.env` (default `false`).
+
+### Enable Redirects (Cutover)
+
+1. Set `OPENLIB_DOCS_REDIRECT_ENABLED=true` in `/etc/openlib-production/.env`.
+2. Reload the `openlib-production` PM2 process with updated environment variables:
+   ```bash
+   sudo -u openlibprod pm2 reload /etc/openlib-production/ecosystem.config.cjs --update-env
+   ```
+3. Verify permanent redirects and main/docs health:
+   ```bash
+   curl -I "https://www.openlib.online/docs/"
+   curl -I "https://www.openlib.online/docs/getting-started?ref=cutover"
+   curl -I "https://docs.openlib.online/getting-started"
+   curl -I "https://www.openlib.online/"
+   ```
+
+### Rollback Procedure
+
+1. Set `OPENLIB_DOCS_REDIRECT_ENABLED=false` in `/etc/openlib-production/.env`.
+2. Reload `openlib-production` via the same PM2 command:
+   ```bash
+   sudo -u openlibprod pm2 reload /etc/openlib-production/ecosystem.config.cjs --update-env
+   ```
+3. Verify legacy `/docs/*` returns HTTP `200` again and `docs.openlib.online` remains healthy:
+   ```bash
+   curl -I "https://www.openlib.online/docs/getting-started"
+   curl -I "https://docs.openlib.online/"
+   ```
