@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Generates sitemap.xml and robots.txt from Firestore app data plus local static routes.
-// Runs during Firebase Hosting predeploy.
+// Generates sitemap.xml and robots.txt from catalog data plus local static routes.
+// Set EXCLUDE_DOCS_FROM_MAIN_SITEMAP=1 to omit /docs/* URLs from the main sitemap.xml.
 
 const https = require("https");
 const fs = require("fs");
@@ -14,6 +14,7 @@ const COLLECTION = "apps";
 const TODAY = new Date().toISOString().split("T")[0];
 const MIN_SITEMAP_URLS = Number(process.env.MIN_SITEMAP_URLS || "25");
 const ALLOW_STATIC_SITEMAP_FALLBACK = process.env.ALLOW_STATIC_SITEMAP_FALLBACK === "1";
+const EXCLUDE_DOCS_FROM_MAIN_SITEMAP = process.env.EXCLUDE_DOCS_FROM_MAIN_SITEMAP === "1";
 
 const TOPIC_PAGES = [
   "/open-source-alternatives",
@@ -167,7 +168,7 @@ function scanBlogPages() {
 }
 
 function scanDocsPages() {
-  if (process.env.EXCLUDE_DOCS_FROM_MAIN_SITEMAP === "1") {
+  if (EXCLUDE_DOCS_FROM_MAIN_SITEMAP) {
     return [];
   }
   const docsManifest = path.join(PUBLIC_DIR, "docs", "manifest.json");

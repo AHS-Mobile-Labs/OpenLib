@@ -154,3 +154,19 @@ test("generated docs contain zero broken root-relative links and link main-site 
     assert.doesNotMatch(html, /href="\/privacy-focused-software"/);
   }
 });
+
+test("main-site header and footer link directly to https://docs.openlib.online/", async () => {
+  await withServer({ docsRedirectEnabled: false }, async ({ baseUrl }) => {
+    const res = await httpGet(baseUrl, "/", { Host: "www.openlib.online" });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /href="https:\/\/docs\.openlib\.online\/"[^>]*class="nav-link"/);
+    assert.match(html, /href="https:\/\/docs\.openlib\.online\/"[^>]*class="drawer-link"/);
+    assert.match(html, /<a href="https:\/\/docs\.openlib\.online\/">Documentation<\/a>/);
+    assert.doesNotMatch(html, /href="\/docs\/"/);
+  });
+
+  const indexHtml = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
+  assert.match(indexHtml, /href="https:\/\/docs\.openlib\.online\/" class="footer-link">Docs<\/a>/);
+  assert.doesNotMatch(indexHtml, /href="\/docs\/"/);
+});
