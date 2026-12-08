@@ -129,3 +129,28 @@ test("www.openlib.online serves /docs/ before cutover and 301-redirects after cu
     assert.equal(pageRedirect.headers.location, "https://docs.openlib.online/getting-started?from=main");
   });
 });
+
+test("generated docs contain zero broken root-relative links and link main-site collections to www.openlib.online", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "docs", "manifest.json"), "utf8"));
+  const validDocPaths = new Set(["/", ...manifest.map(p => p.path)]);
+
+  for (const page of manifest) {
+    const htmlFile = page.path === "/"
+      ? path.join(PUBLIC_DIR, "docs", "index.html")
+      : path.join(PUBLIC_DIR, "docs", `${page.slug}.html`);
+    const html = fs.readFileSync(htmlFile, "utf8");
+    for (const match of html.matchAll(/\shref="(\/(?!\/)[^"#?]*)(?:[?#][^"]*)?"/g)) {
+      const target = match[1] || "/";
+      if (/\.(css|js|png|svg|ico|json|woff2)$/i.test(target)) continue;
+      assert.ok(validDocPaths.has(target), `Broken root-relative link "${target}" in ${page.slug}.html (main-site links must use https://www.openlib.online)`);
+    }
+  }
+
+  for (const rel of ["categories-and-tags.html", "categories-and-tags/index.html"]) {
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, "docs", rel), "utf8");
+    assert.match(html, /href="https:\/\/www\.openlib\.online\/linux-software"/);
+    assert.match(html, /href="https:\/\/www\.openlib\.online\/privacy-focused-software"/);
+    assert.doesNotMatch(html, /href="\/linux-software"/);
+    assert.doesNotMatch(html, /href="\/privacy-focused-software"/);
+  }
+});
